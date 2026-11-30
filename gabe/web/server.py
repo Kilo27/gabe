@@ -29,7 +29,7 @@ from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService
 from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService
 from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
-from gabe.policy import Declined, Policy
+from gabe.policy import Decision, Declined, Policy
 from gabe.providers import make_provider
 from gabe.tools.registry import Risk, Tool, ToolRegistry
 from gabe.updater import TOKEN_NAME, UpdateError, Updater, UpdateSettings
@@ -1243,9 +1243,10 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
     # Documents in the FAQ folder (config/faq/), the Slack connection and what customers asked.
 
     from gabe.faq.answer import FaqResponder
+    from gabe.faq.learn import Followups, add_team_answer
     from gabe.faq.library import FaqLibrary
     from gabe.faq.settings import ANSWER_MODES, APP_TOKEN_ENV, BOT_TOKEN_ENV, FaqSettings, SlackSettings
-    from gabe.faq.slack import MANIFEST, question_log
+    from gabe.faq.slack import MANIFEST, question_log, slack_error
 
     def faq_settings() -> FaqSettings:
         s = FaqSettings.from_config(state.config())
@@ -1274,6 +1275,12 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         if run_slack:
             threading.Thread(target=slack.sync, daemon=True, name="slack-faq-sync").start()
 
+    def faq_questions(cfg) -> list[dict[str, Any]]:
+        """The latest questions, each with any team replies in its thread and the answer a person
+        wrote here."""
+        followups = Followups(cfg.data_dir).all()
+        return [{**q, **followups.get(q.get("id"), {})} for q in question_log(cfg).recent(100)]
+
     @app.get("/api/faq")
     def faq():
         cfg = state.config()
@@ -1294,7 +1301,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                      | {"bot_token_set": bool(sl.bot_token), "app_token_set": bool(sl.app_token)},
             "status": slack.status(),
             "reply_rule": Policy.from_config(cfg.policy).decide(REPLY_TOOL).value,
-            "questions": question_log(cfg).recent(100),
+            "questions": faq_questions(cfg),
             "manifest": json.dumps(manifest, indent=2),
             "desktop": desktop,
         }
@@ -1356,6 +1363,60 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             return responder.answer(question).to_dict()
         except Exception as e:
             bad(friendly_error(e), 502)
+
+    @app.post("/api/faq/questions/{qid}/answer")
+    def faq_answer(qid: str, payload: dict = Body(...)):
+        """A person answers a question the bot couldn't: the answer is saved to the FAQ (Team
+        answers), posted in the customer's thread, or both. Posting is the person's own act, so it
+        doesn't wait for approval, but a rule that blocks answers on Slack still blocks it."""
+        cfg = state.config()
+        settings = faq_settings()
+        q = question_log(cfg).find(qid)
+        if q is None:
+            bad("That question isn't in the log any more.", 404)
+        question = str(payload.get("question") or q.get("text") or "").strip()
+        answer = str(payload.get("answer") or "").strip()
+        reply, save = bool(payload.get("reply")), bool(payload.get("save"))
+        if not answer:
+            bad("Write the answer first.")
+        if not (reply or save):
+            bad("Choose where the answer goes.")
+        bot = None
+        if reply:
+            if Policy.from_config(cfg.policy).decide(REPLY_TOOL) is Decision.DENY:
+                bad("Your approval rules block answers on Slack.", 409)
+            try:
+                bot = slack.bot()
+            except RuntimeError:
+                bad("Slack isn't connected.", 409)
+        followups = Followups(cfg.data_dir)
+        doc = None
+        if save:
+            try:
+                doc = add_team_answer(settings.folder, question, answer)
+            except ValueError as e:
+                bad(str(e))
+            person_audit("add_faq_entry", {"document": doc, "question": question, "answer": answer})
+        if bot is not None:
+            args = {"channel": q.get("channel_name", ""), "question": q.get("text", ""), "reply": answer}
+            try:
+                bot.post_answer(q, answer)
+            except Exception as e:
+                log.warning("couldn't post an answer in Slack: %s", e)
+                state.audit().record(agent=PERSON, tool=REPLY_TOOL.name, input=args, outcome="error", error=True)
+                if doc:
+                    followups.resolve(qid, question=question, answer=answer, saved=True, document=doc, by=PERSON)
+                bad(("Saved to the FAQ, but it wasn't posted. " if doc else "") + slack_error(e), 502)
+            person_audit(REPLY_TOOL.name, args)
+        followups.resolve(qid, question=question, answer=answer, posted=bot is not None, saved=bool(doc),
+                          document=doc, by=PERSON)
+
+        def close(d):  # the task the bot made for this question, if any
+            for t in d["tasks"]:
+                if t.get("faq_question") == qid and t.get("status") in ("open", "in_progress", "blocked"):
+                    t["status"] = "done"
+        tasks_store().update(close)
+        return faq()
 
     @app.get("/api/faq/channels")
     def faq_channels():

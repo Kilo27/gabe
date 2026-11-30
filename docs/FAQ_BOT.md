@@ -73,6 +73,27 @@ When either is on, Gabe adds "I've passed your question on to the team." to its 
 The **Questions** list shows every question the bot handled and what happened. Filter by
 **No answer** to see what's missing from your FAQ.
 
+## Filling the gaps
+
+Open a question under **No answer** and write the answer once:
+
+- **Add to FAQ** saves it to the **Team answers** document, so the bot answers that question
+  (and ones worded differently) from then on. Reword the question first if the customer's wording
+  is too specific. Saving the same question again replaces its answer.
+- **Reply in Slack** posts it in the customer's thread, as the bot. You're sending it yourself, so
+  it doesn't wait on Approvals, but a rule that blocks **Answer a customer on Slack** still blocks it.
+
+Either one closes the task the bot made for that question. Once it's in the FAQ, the question
+leaves the **No answer** list.
+
+When someone on the team answers in the bot's thread instead, the bot notes their reply and stays
+out of the thread. The question shows **Team replied**, with their reply filled in as the answer:
+check it, then **Save**. Guests and people from other workspaces never count as the team, and
+mentioning the bot (`@Gabe …`) asks it something rather than answering the customer.
+
+**Team answers** is `Team answers.json` in the FAQ folder, a list of `{question, answer}` items.
+It shows with your other documents; edit it in the FAQ folder or with Claude Code.
+
 ## Customizing it
 
 Settings in `gabe.yaml` (all editable in the app):

@@ -165,6 +165,8 @@ export type FaqAnswer = { outcome: "answered" | "not_covered" | "not_a_question"
 export type FaqQuestion = {
   id: string; ts: string; channel: string; channel_name: string; user: string; user_name: string; text: string;
   outcome: string; reply?: string; used?: string[]; error?: string; note?: string;
+  team_replies?: { user: string; user_name: string; text: string; ts: string }[];
+  resolved?: { question: string; answer: string; posted: boolean; saved: boolean; document: string | null; ts: string };
 };
 // `enabled: false` comes with no other fields.
 export type Faq = {

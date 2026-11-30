@@ -91,6 +91,7 @@ export const TOOLS: Record<string, ToolInfo> = {
   reply_on_slack: { label: "Answer a customer on Slack", area: "ask", past: (i) => `Answered a question in ${i?.channel ?? "Slack"}`, ask: "answer a customer on Slack" },
   upload_faq: { label: "Upload an FAQ document", area: "settings", past: (i) => `Uploaded ${i?.name ?? "an FAQ document"}`, ask: "upload an FAQ document" },
   delete_faq: { label: "Remove an FAQ document", area: "settings", past: (i) => `Removed ${i?.name ?? "an FAQ document"}`, ask: "remove an FAQ document" },
+  add_faq_entry: { label: "Add an answer to the FAQ", area: "settings", past: (i) => (i?.question ? `Added ${q(i.question)} to the FAQ` : "Added an answer to the FAQ"), ask: "add an answer to the FAQ" },
   delete_playbook: { label: "Delete a playbook", area: "settings", past: (i) => `Deleted the ${i?.name ?? ""} playbook`, ask: "delete a playbook" },
 };
 
