@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Plus, Ref
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useParams } from "react-router-dom";
 import { GoogleButton } from "../components/GoogleButton";
-import { api, native, type Decision, type Job, type Settings, type Updates } from "../api";
+import { api, native, type Decision, type Job, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
 import FaqBot from "./FaqBot";
@@ -18,7 +18,7 @@ const TABS = [
   ["faq", "FAQ bot"],
   ["playbooks", "Playbooks"],
   ["customize", "Customize"],
-  ["model", "API key"],
+  ["model", "AI models"],
   ["updates", "Updates"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -378,34 +378,175 @@ function Playbooks({ s }: { s: Settings }) {
   );
 }
 
-function ApiKey({ s }: { s: Settings }) {
+const PRESETS: { id: string; label: string; kind: ProviderKind; base_url: string; key: boolean; completion?: boolean }[] = [
+  { id: "openai", label: "OpenAI", kind: "openai_compatible", base_url: "https://api.openai.com/v1", key: true, completion: true },
+  { id: "openrouter", label: "OpenRouter", kind: "openai_compatible", base_url: "https://openrouter.ai/api/v1", key: true },
+  { id: "gemini", label: "Google Gemini", kind: "openai_compatible", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key: true },
+  { id: "zai", label: "Z.ai (GLM)", kind: "openai_compatible", base_url: "https://api.z.ai/api/paas/v4", key: true },
+  { id: "deepseek", label: "DeepSeek", kind: "openai_compatible", base_url: "https://api.deepseek.com/v1", key: true },
+  { id: "local", label: "Local server", kind: "openai_compatible", base_url: "http://localhost:8000/v1", key: false },
+  { id: "anthropic2", label: "Anthropic (another key)", kind: "anthropic", base_url: "", key: true },
+  { id: "custom", label: "Other (OpenAI-compatible)", kind: "openai_compatible", base_url: "", key: true },
+];
+const TIER_ROWS = [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]] as const;
+
+const splitRef = (ref: string, names: string[], main: string): [string, string] => {
+  const i = ref.indexOf(":");
+  return i > 0 && names.includes(ref.slice(0, i)) ? [ref.slice(0, i), ref.slice(i + 1)] : [main, ref];
+};
+
+function useModelsSave() {
   const qc = useQueryClient();
   const toast = useToast();
-  const [key, setKey] = useState("");
-  const save = useMutation({
-    mutationFn: (k: string) => api.put<{ key_set: boolean }>("/api/settings/api-key", { key: k }),
-    onSuccess: (r) => { setKey(""); qc.invalidateQueries({ queryKey: ["settings"] }); toast(r.key_set ? "Key saved" : "Key removed", "settings"); },
+  return (label: string) => ({
+    onSuccess: (s: Settings) => { qc.setQueryData(["settings"], s); toast(label, "settings"); },
     onError: (e: Error) => toast(e.message, "danger"),
   });
-  const set = !!s.provider.key_set;
+}
+
+function ProviderRow({ p, s, onModels }: { p: ProviderRow; s: Settings; onModels: (name: string, ids: string[]) => void }) {
+  const toast = useToast();
+  const done = useModelsSave();
+  const [key, setKey] = useState("");
+  const body = { kind: p.kind, base_url: p.base_url, needs_key: p.key_set !== null, max_tokens_param: p.max_tokens_param };
+  const save = useMutation({ mutationFn: (k: string) => api.put<Settings>(`/api/settings/providers/${p.name}`, { ...body, key: k }), ...done("Key saved") });
+  const remove = useMutation({ mutationFn: () => api.del<Settings>(`/api/settings/providers/${p.name}`), ...done("Removed") });
+  const check = useMutation({
+    mutationFn: () => api.get<{ models: string[] }>(`/api/settings/providers/${p.name}/models`),
+    onSuccess: (r) => { onModels(p.name, r.models); toast(`${p.name}: ${r.models.length} models`, "settings"); },
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const keyEditable = !p.main || (p.kind === "anthropic" && !p.base_url);
   return (
-    <Section title="API key">
-      {set && <Notice hue="tasks" icon={CheckCircle2} title={s.desktop ? "Saved in your keychain" : "Set"} action={
-        <button className="btn btn-sm" onClick={() => confirm("Remove the API key?") && save.mutate("")}>Remove</button>
-      } />}
-      <form className="row" style={{ flexWrap: "nowrap" }} onSubmit={(e) => { e.preventDefault(); if (key.trim()) save.mutate(key.trim()); }}>
-        <input className="input grow" type="password" autoComplete="off" spellCheck={false} placeholder={set ? "Replace key" : "Paste your Anthropic API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label="API key" />
-        <button className="btn btn-primary" disabled={!key.trim() || save.isPending}>Save</button>
-      </form>
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="row" style={{ flexWrap: "nowrap" }}>
+        <strong>{p.name}</strong>
+        <span className="muted mono grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.base_url || (p.kind === "anthropic" ? "Anthropic" : "")}</span>
+        {p.key_set === false && <span className="chip" data-area="danger">No key</span>}
+        <button className="btn btn-sm" onClick={() => check.mutate()} disabled={check.isPending}>
+          {check.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />} Check
+        </button>
+        {!p.main && <button className="btn btn-ghost btn-icon btn-danger" aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}?`) && remove.mutate()}><Trash2 size={16} /></button>}
+      </div>
+      {keyEditable && p.key_set !== null && (
+        <form className="row" style={{ flexWrap: "nowrap" }} onSubmit={(e) => { e.preventDefault(); if (key.trim()) { save.mutate(key.trim()); setKey(""); } }}>
+          <input className="input grow" type="password" autoComplete="off" spellCheck={false} placeholder={p.key_set ? "Replace key" : "API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label={`${p.name} API key`} />
+          <button className="btn" disabled={!key.trim() || save.isPending}>Save</button>
+          {p.key_set && p.main && <button type="button" className="btn btn-ghost" onClick={() => confirm("Remove the API key?") && save.mutate("")}>Remove</button>}
+        </form>
+      )}
+      {s.desktop && p.key_set && p.main && <small className="muted">Saved in your keychain</small>}
+    </div>
+  );
+}
+
+function AddProvider({ taken }: { taken: string[] }) {
+  const done = useModelsSave();
+  const [preset, setPreset] = useState(PRESETS[0]);
+  const [name, setName] = useState(PRESETS[0].id);
+  const [url, setUrl] = useState(PRESETS[0].base_url);
+  const [key, setKey] = useState("");
+  const pick = (id: string) => {
+    const p = PRESETS.find((x) => x.id === id)!;
+    setPreset(p); setUrl(p.base_url);
+    let n = p.id === "anthropic2" ? "anthropic2" : p.id, i = 2;
+    while (taken.includes(n)) n = `${p.id}${i++}`;
+    setName(n);
+  };
+  const add = useMutation({
+    mutationFn: () => api.put<Settings>(`/api/settings/providers/${name.trim()}`, {
+      kind: preset.kind, base_url: url.trim(), key: preset.key ? key.trim() : undefined, needs_key: preset.key,
+      max_tokens_param: preset.completion ? "max_completion_tokens" : "max_tokens",
+    }),
+    ...done("Provider added"),
+  });
+  const ok = name.trim() && !taken.includes(name.trim()) && (preset.kind === "anthropic" || url.trim()) && (!preset.key || key.trim());
+  return (
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ok) add.mutate(undefined, { onSuccess: () => { setKey(""); pick(preset.id); } }); }}>
+      <div className="form-grid">
+        <Field label="Provider">
+          <select className="select" value={preset.id} onChange={(e) => pick(e.target.value)}>
+            {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
+        </Field>
+        <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} /></Field>
+        {preset.kind !== "anthropic" && <Field label="Address"><input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/v1" /></Field>}
+        {preset.key && <Field label="API key"><input className="input" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} /></Field>}
+      </div>
+      <div><button className="btn" disabled={!ok || add.isPending}>{add.isPending ? <Loader2 size={15} className="spin" /> : <Plus size={15} />} Add provider</button></div>
+    </form>
+  );
+}
+
+function price(s: Settings, provider: string, model: string) {
+  const p = s.models.pricing[`${provider}:${model}`] ?? s.models.pricing[model];
+  return p ? `$${p.input} / $${p.output}` : "";
+}
+
+function ModelChoice({ value, onChange, s, found, label }: { value: [string, string]; onChange: (v: [string, string]) => void; s: Settings; found: Record<string, string[]>; label: string }) {
+  const [prov, model] = value;
+  const list = `models-${label}`;
+  return (
+    <tr>
+      <td><strong>{label}</strong></td>
+      <td>
+        <select className="select" aria-label={`${label} provider`} value={prov} onChange={(e) => onChange([e.target.value, model])}>
+          {s.models.providers.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+        </select>
+      </td>
+      <td>
+        <input className="input mono" aria-label={`${label} model`} list={list} value={model} onChange={(e) => onChange([prov, e.target.value])} />
+        <datalist id={list}>{(found[prov] ?? []).map((m) => <option key={m} value={m} />)}</datalist>
+      </td>
+      <td className="muted mono" style={{ whiteSpace: "nowrap" }}>{price(s, prov, model)}</td>
+    </tr>
+  );
+}
+
+function Models({ s, found }: { s: Settings; found: Record<string, string[]> }) {
+  const names = s.models.providers.map((p) => p.name);
+  const main = s.models.providers.find((p) => p.main)?.name ?? names[0];
+  const init = () => ({
+    gabe: splitRef(s.models.gabe, names, main),
+    ...Object.fromEntries(TIER_ROWS.map(([t]) => [t, splitRef(s.models.tiers[t] ?? "", names, main)])),
+  }) as Record<string, [string, string]>;
+  const [f, setF] = useState(init);
+  useEffect(() => setF(init()), [JSON.stringify(s.models)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const done = useModelsSave();
+  const save = useMutation({
+    mutationFn: () => api.put<Settings>("/api/settings/models", {
+      gabe: f.gabe.join(":"),
+      tiers: Object.fromEntries(TIER_ROWS.map(([t]) => [t, f[t][1].trim() ? f[t].join(":") : ""])),
+    }),
+    ...done("Saved"),
+  });
+  return (
+    <Section title="Models" foot={<SaveBtn m={save} onClick={() => save.mutate()} />}>
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th /><th>Provider</th><th>Model</th><th>$/M in / out</th></tr></thead>
+          <tbody>
+            <ModelChoice label={s.assistant_name} value={f.gabe} onChange={(v) => setF({ ...f, gabe: v })} s={s} found={found} />
+            {TIER_ROWS.map(([t, label]) => <ModelChoice key={t} label={label} value={f[t]} onChange={(v) => setF({ ...f, [t]: v })} s={s} found={found} />)}
+          </tbody>
+        </table>
+      </div>
     </Section>
   );
 }
 
 function Model({ s }: { s: Settings }) {
   const total = s.usage.reduce((a, d) => ({ input: a.input + d.input, output: a.output + d.output }), { input: 0, output: 0 });
+  const [found, setFound] = useState<Record<string, string[]>>({});
   return (
     <div className="stack">
-      {s.provider.kind === "anthropic" && <ApiKey s={s} />}
+      {s.models.error && <Notice hue="danger" icon={AlertTriangle} title={s.models.error} />}
+      <Section title="Providers">
+        {s.models.providers.map((p) => <ProviderRow key={p.name} p={p} s={s} onModels={(n, ids) => setFound({ ...found, [n]: ids })} />)}
+        <hr style={{ border: 0, borderTop: "1px solid var(--line)", margin: 0, width: "100%" }} />
+        <AddProvider taken={s.models.providers.map((p) => p.name)} />
+      </Section>
+      {s.models.providers.length > 0 && <Models s={s} found={found} />}
       <Section title="Usage (last 30 days)">
         {s.usage.length === 0 ? <p className="muted">No usage recorded yet.</p> : (
           <>

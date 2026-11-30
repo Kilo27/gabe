@@ -42,7 +42,9 @@ company:
   profile: |                              # who's who, roles, regular meetings
     ...
   working_hours: "Mon-Fri 09:00-17:30"    # any other key: a fact Gabe is told
-provider: {kind: anthropic, model: claude-opus-5-5, effort: high}
+provider: {kind: anthropic, model: claude-opus-5-5, effort: high}   # tiers: {haiku: "zai:glm-5.3-flash", ...}
+providers:                                # optional, more by name; models are "<name>:<model>"
+  zai: {kind: openai_compatible, base_url: https://api.z.ai/api/paas/v4, api_key: "${ZAI_API_KEY}"}
 data_dir: ../data                         # never move this
 playbooks_dir: playbooks
 integrations:                             # what Gabe can do (below)

@@ -8,11 +8,18 @@ sees StepResults and hands back ToolResults.
 
 from __future__ import annotations
 
+import os
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from gabe.tools.registry import Tool
+
+def expand(value: Any) -> str:
+    """"${VAR}" placeholders filled from the environment (keys stay out of gabe.yaml)."""
+    return re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), ""), str(value or ""))
+
 
 Stop = Literal["done", "tool_use", "pause", "max_tokens", "refusal"]
 
@@ -60,6 +67,10 @@ class Provider(ABC):
 
     @abstractmethod
     def start(self, system: str, tools: list[Tool]) -> Conversation: ...
+
+    def list_models(self) -> list[str]:
+        """Model ids this provider offers (also proves the connection and key work)."""
+        return []
 
     def with_model(self, model: str) -> "Provider":
         """This provider on another model, sharing its connection. Default: unchanged."""

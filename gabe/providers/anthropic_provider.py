@@ -7,6 +7,7 @@ from typing import Any
 
 import anthropic
 
+from gabe.providers.base import expand
 from gabe.providers.base import Conversation, Provider, StepResult, ToolCall, ToolResult
 from gabe.tools.registry import Tool
 
@@ -31,6 +32,8 @@ class AnthropicProvider(Provider):
         effort: str = "high",
         max_tokens: int = 64000,
         refusal_fallback: bool = True,
+        api_key: str | None = None,
+        base_url: str | None = None,
         client: Any = None,
     ) -> None:
         self.model = model
@@ -38,10 +41,20 @@ class AnthropicProvider(Provider):
         self.max_tokens = max_tokens
         self.refusal_fallback = refusal_fallback
         # Zero-arg client resolves ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / `ant auth login`.
-        self.client = client or anthropic.Anthropic()
+        # A second Anthropic-style provider (another account, or a compatible endpoint) sets
+        # its own `api_key` (may be "${ENV_VAR}") and `base_url`.
+        opts = {}
+        if api_key:
+            opts["api_key"] = expand(api_key) or None
+        if base_url:
+            opts["base_url"] = expand(base_url)
+        self.client = client or anthropic.Anthropic(**opts)
 
     def start(self, system: str, tools: list[Tool]) -> Conversation:
         return AnthropicConversation(self, system, tools)
+
+    def list_models(self) -> list[str]:
+        return [m.id for m in self.client.models.list(limit=100)]
 
     def with_model(self, model: str) -> "AnthropicProvider":
         if model == self.model:

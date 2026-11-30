@@ -144,7 +144,7 @@ repo's `config/gabe.yaml`. Settings edits that file in place and keeps the origi
 | Integrations | `integrations:` | Which systems Gabe can touch; custom ones load by module path |
 | Policy | `policy:` | What runs unattended, what needs a human, what's blocked |
 | Team | `team_file:` (`config/team.yaml`) | A hierarchy of assistants under Gabe, each with a job, skills and freedom level. Edited on the Agents screen |
-| Model | `provider:` | Anthropic API now; local OpenAI-compatible server (GLM) later |
+| Models | `provider:`, `providers:` | Several providers at once (Anthropic, any OpenAI-compatible API, a local GLM server). Gabe's model and each tier (haiku / sonnet / opus) can be on any of them, so each kind of work goes to the model that suits it. Settings → AI models |
 
 ### Writing an integration
 

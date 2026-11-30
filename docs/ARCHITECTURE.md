@@ -32,6 +32,15 @@ that keeps history in its native wire format. For Claude this matters: assistant
 unchanged, append-only. The agent loop only sees provider-neutral `StepResult` /
 `ToolCall` / `ToolResult`.
 
+**Several providers at once.** `make_provider` returns a `Router` over every provider in
+config (`provider:` plus the named ones under `providers:`). A model reference is
+`"<provider>:<model>"` (a bare id is on the main provider), and `with_model` / `for_tier`
+pick one on any provider, so Gabe's own model and each tier can come from wherever it's best
+value for that work. A conversation stays on one provider for its whole life (histories
+aren't portable between wire formats); switching happens per agent and per job. Each
+provider connects the first time a model on it is used, and usage records which provider
+served each step (`gabe usage --by provider,model`).
+
 **Claude settings** (`gabe/providers/anthropic_provider.py`): `claude-opus-5-5`, adaptive
 thinking (the model default), `output_config.effort` from config (default `high`),
 streaming with `max_tokens` 64k, top-level prompt caching, and server-side refusal

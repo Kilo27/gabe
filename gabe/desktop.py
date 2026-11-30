@@ -124,8 +124,9 @@ def set_secret(name: str, value: str | None) -> None:
         os.environ.pop(name, None)
 
 
-def load_secrets() -> None:
-    for name in API_KEY_NAMES:
+def load_secrets(extra: tuple[str, ...] | list[str] = ()) -> None:
+    """`extra`: other keys to load, e.g. each provider's ${NAME_API_KEY} (gabe/providers)."""
+    for name in (*API_KEY_NAMES, *[n for n in extra if n not in API_KEY_NAMES]):
         if not os.environ.get(name):
             value = get_secret(name)
             if value:
@@ -406,7 +407,15 @@ def main() -> int:
     def secrets_in_background():
         # macOS may ask the person to allow Keychain access (e.g. after an update). Waiting for
         # that must never hold up the window, so the key loads here and agents pick it up after.
-        load_secrets()
+        try:
+            from gabe.config import load_config
+            from gabe.providers import key_vars
+
+            cfg = load_config(config_path)
+            extra = key_vars(cfg.provider, cfg.providers)
+        except Exception:  # a config problem shows in the app; the main key still loads
+            extra = []
+        load_secrets(extra)
         app.state.gabe.sessions.reset_idle()
         key_ready.set()  # interrupted work is picked up now that the model can be reached
         log.info("API key %s", "loaded" if os.environ.get("ANTHROPIC_API_KEY") else "not set")
