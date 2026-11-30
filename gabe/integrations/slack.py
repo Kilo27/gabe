@@ -25,7 +25,7 @@ def setup(registry: ToolRegistry, ctx) -> None:
 
     def reader() -> "sw.SlackReader":
         if not settings.user_token:
-            raise RuntimeError("Slack isn't connected: a person needs to add the user token in Settings → Slack.")
+            raise RuntimeError("Slack isn't connected: a person needs to add the user token in Settings → Connections.")
         if "r" not in reader_box:
             reader_box["r"] = sw.make_reader(settings.user_token)
         return reader_box["r"]

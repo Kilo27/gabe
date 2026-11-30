@@ -34,7 +34,7 @@ def load_credentials(credentials_file: Path, token_file: Path, interactive: bool
     if creds and creds.valid:
         return creds
     if not interactive:
-        raise RuntimeError(not_signed_in or "Gmail isn't signed in. Use Sign in with Google in Settings → Email.")
+        raise RuntimeError(not_signed_in or "Gmail isn't signed in. Use Sign in with Google in Settings → Connections.")
     if not credentials_file.exists():
         raise FileNotFoundError(
             f"Google sign-in isn't set up in this copy of Gabe (no OAuth client at {credentials_file})."

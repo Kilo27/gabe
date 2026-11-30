@@ -27,8 +27,8 @@ gabe auth gmail
 A browser window opens. Sign in with the mailbox Gabe should use and approve the
 request. The token is saved to `data/email/gmail_token.json` (gitignored, mode 600).
 
-Or use **Settings → Email → Connect Gmail** in the web app. **Add mailbox** there connects
-more mailboxes (sign in with a different Google account). They're listed under
+Or use **Settings → Connections → Email → Sign in with Google** in the web app. **Add another
+Google account** there connects more mailboxes. They're listed under
 `settings.accounts`; the first is the main one (the brief's "me"). With more than one, every
 email action takes an `account` and searches cover all mailboxes.
 
@@ -56,7 +56,7 @@ The calendar uses the same OAuth client, with its own sign-in and token
 gabe auth calendar
 ```
 
-Or **Settings → Calendar → Sign in with Google** in the app. **Practice** mode
+Or **Settings → Connections → Calendar → Sign in with Google** in the app. **Practice** mode
 (`backend: local`) keeps a calendar in `data/calendar/events.json` instead: nobody is invited.
 
 | Tool | Risk | Default policy |
