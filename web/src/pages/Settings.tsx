@@ -7,16 +7,12 @@ import { ThemeSwitch } from "../components/Shell";
 import { api, native, type Decision, type Job, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
-import FaqBot from "./FaqBot";
 import SlackWatchPage from "./SlackWatch";
 
 const TABS = [
   ["company", "Company"],
   ["brief", "Daily brief"],
   ["rules", "Approval rules"],
-  ["email", "Email"],
-  ["calendar", "Calendar"],
-  ["slack", "Slack"],
   ["connections", "Connections"],
   ["playbooks", "Playbooks"],
   ["advanced", "Advanced"],
@@ -24,7 +20,7 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 /** Old tab addresses, kept working. */
 const MOVED: Record<string, string> = {
-  email: "/settings/connections", calendar: "/settings/connections",
+  email: "/settings/connections", calendar: "/settings/connections", slack: "/settings/connections",
   model: "/settings/advanced", customize: "/settings/advanced", updates: "/settings/advanced",
   faq: "/agents/faq",
 };
@@ -513,7 +509,7 @@ function UpdatesTab() {
 }
 
 function ConnectionsTab({ s }: { s: Settings }) {
-  return <><Email s={s} /><Calendar s={s} /><Connections s={s} /></>;
+  return <><Email s={s} /><Calendar s={s} /><SlackWatchPage /><Connections s={s} /></>;
 }
 
 function Advanced({ s }: { s: Settings }) {

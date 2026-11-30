@@ -24,7 +24,7 @@ function Status({ d }: { d: SlackWatch }) {
   if (st.state === "error") return <Notice hue="danger" icon={AlertTriangle}>{st.error}</Notice>;
   if (st.state !== "watching") return <Chip hue="neutral">Starting</Chip>;
   return (
-    <div className="row" style={{ gap: 8 }}>
+    <div className="row gap-8">
       <Chip hue="tasks" dot>Watching</Chip>
       <span className="faint">{st.user} · {st.workspace} · {st.conversations} conversations · checked {when(st.last_scan)}</span>
     </div>
@@ -51,7 +51,7 @@ function Token({ d }: { d: SlackWatch }) {
         if (value.trim()) save.mutate({ user_token: value.trim() }, { onSuccess: () => setValue("") });
       }}>
         <Field label="User token">
-          <div className="row" style={{ flexWrap: "nowrap" }}>
+          <div className="row nowrap">
             <input className="input grow" type="password" autoComplete="off" spellCheck={false} value={value}
               onChange={(e) => setValue(e.target.value)} placeholder={d.token_set ? "Saved · replace" : "xoxp-…"} aria-label="User token" />
             {d.token_set && !value && <button className="btn btn-sm" type="button" onClick={() => confirm("Remove the user token?") && save.mutate({ user_token: "" })}>Remove</button>}
