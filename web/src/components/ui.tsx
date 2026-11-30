@@ -137,17 +137,19 @@ export function Sheet({ title, area, onClose, children, footer }: { title: React
 
 // ---- Toasts -------------------------------------------------------------------
 
-type Toast = { id: number; text: string; hue: Hue };
-const ToastCtx = createContext<(text: string, hue?: Hue) => void>(() => {});
+type ToastAction = { label: string; onClick: () => void };
+type Toast = { id: number; text: string; hue: Hue; action?: ToastAction };
+const ToastCtx = createContext<(text: string, hue?: Hue, action?: ToastAction) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: string, hue: Hue = "tasks") => {
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback((text: string, hue: Hue = "tasks", action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text, hue }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
-  }, []);
+    setToasts((t) => [...t, { id, text, hue, action }]);
+    setTimeout(() => dismiss(id), action ? 6000 : 4200);
+  }, [dismiss]);
   return (
     <ToastCtx.Provider value={push}>
       {children}
@@ -156,6 +158,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div className="toast" key={t.id} data-area={t.hue}>
             <span className="dot" />
             {t.text}
+            {t.action && (
+              <button type="button" className="toast-action" onClick={() => { t.action!.onClick(); dismiss(t.id); }}>{t.action.label}</button>
+            )}
           </div>
         ))}
       </div>
