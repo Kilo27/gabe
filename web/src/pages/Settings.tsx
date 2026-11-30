@@ -7,11 +7,16 @@ import { ThemeSwitch } from "../components/Shell";
 import { api, native, type Decision, type Job, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
+import FaqBot from "./FaqBot";
+import SlackWatchPage from "./SlackWatch";
 
 const TABS = [
   ["company", "Company"],
   ["brief", "Daily brief"],
   ["rules", "Approval rules"],
+  ["email", "Email"],
+  ["calendar", "Calendar"],
+  ["slack", "Slack"],
   ["connections", "Connections"],
   ["playbooks", "Playbooks"],
   ["advanced", "Advanced"],
