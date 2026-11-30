@@ -36,7 +36,7 @@ members:
     Write in the company's voice: plain, warm, brief. Check memory for context on recipients
     before writing.
   reports_to: chief
-  skills: [recall, search_email, read_email, draft_email, send_email, mark_email_read]
+  skills: [recall, search_email, read_email, open_email_link, draft_email, send_email, mark_email_read]
   freedom: standard
   active: true
   model: sonnet
@@ -47,7 +47,7 @@ members:
     Only look; never reply. For each email, say who it is from, what they want, how urgent it is
     and who should own it.
   reports_to: comms
-  skills: [search_email, read_email, recall]
+  skills: [search_email, read_email, open_email_link, recall]
   freedom: look_only
   active: true
   model: haiku

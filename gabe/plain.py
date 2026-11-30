@@ -24,6 +24,7 @@ SKILLS: dict[str, tuple[str, str, str]] = {
     "update_task": ("Update tasks", "updated a task", "update a task"),
     "search_email": ("Search email", "searched email", "search email"),
     "read_email": ("Read emails", "read an email", "read an email"),
+    "open_email_link": ("Open links in emails", "opened a link from an email", "open a link from an email"),
     "draft_email": ("Write email drafts", "saved an email draft", "save an email draft"),
     "send_email": ("Send emails", "sent an email", "send an email"),
     "mark_email_read": ("Mark emails as read", "marked an email as read", "mark an email as read"),

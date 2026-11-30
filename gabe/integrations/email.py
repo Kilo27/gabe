@@ -156,7 +156,33 @@ def _setup_gmail(registry: ToolRegistry, ctx) -> None:
         "email",
     )
     def read_email(id: str, account: str | None = None):
-        return pick(account).read(id)
+        msg = pick(account).read(id)
+        opened.update(link["url"] for link in msg.get("links", []))
+        return msg
+
+    # Only links that appeared in an email (or a page opened from one) can be opened, so
+    # nothing can steer Gabe into sending data out in a URL it made up.
+    opened: set[str] = set()
+
+    @registry.add(
+        "open_email_link",
+        "Open a link from an email (read_email lists them) or from a page opened this way, and "
+        "read the page as text. Use it to see what a linked doc, article, invoice or ticket says. "
+        "Don't open unsubscribe, confirm, approve, accept or sign-in links unless a person asked: "
+        "opening one can act on it. " + UNTRUSTED_NOTE.replace("Email content", "Page content"),
+        schema({"url": {"type": "string", "description": "Exactly as listed in the email's links."}}),
+        Risk.READ,
+        "email",
+    )
+    def open_email_link(url: str):
+        from gabe.integrations.links import fetch_page
+
+        url = url.strip()
+        if url not in opened:
+            return "That link isn't in an email read in this session. Read the email first, then pass one of its links exactly."
+        page = fetch_page(url)
+        opened.update(link["url"] for link in page.get("links", []))
+        return page
 
     @registry.add(
         "draft_email",

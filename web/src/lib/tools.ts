@@ -64,6 +64,7 @@ export const TOOLS: Record<string, ToolInfo> = {
   update_task: { label: "Update a task", area: "tasks", past: (i) => `Updated a task${i?.status ? ` to “${statusWord(i.status)}”` : ""}`, ask: "update a task" },
   search_email: { label: "Search email", area: "inbox", past: (i) => `Searched ${emailSearchWords(i?.query)}`, ask: "search email" },
   read_email: { label: "Read an email", area: "inbox", past: () => "Read an email", ask: "read an email" },
+  open_email_link: { label: "Open a link from an email", area: "inbox", past: (i) => { try { return `Opened a link to ${new URL(i?.url).hostname.replace(/^www\./, "")}`; } catch { return "Opened a link from an email"; } }, ask: "open a link from an email" },
   draft_email: { label: "Write an email draft", area: "inbox", past: (i) => `Saved a draft to ${list(i?.to)}${i?.subject ? `: ${q(i.subject)}` : ""}`, ask: "save an email draft" },
   send_email: { label: "Send an email", area: "inbox", past: (i) => `Sent an email to ${list(i?.to)}${i?.subject ? `: ${q(i.subject)}` : ""}`, ask: "send an email" },
   mark_email_read: { label: "Mark an email as read", area: "inbox", past: () => "Marked an email as read", ask: "mark an email as read" },

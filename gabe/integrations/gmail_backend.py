@@ -97,6 +97,26 @@ def extract_body(payload: dict[str, Any]) -> str:
     return "\n".join(plain) if plain else "\n".join(rich)
 
 
+def extract_links(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Links in the message: anchors from the HTML part (with their text), plus bare URLs in plain text."""
+    from gabe.integrations.links import dedupe, links_in_html, links_in_text
+
+    found: list[dict[str, str]] = []
+
+    def walk(part: dict[str, Any]) -> None:
+        mime = part.get("mimeType", "")
+        data = part.get("body", {}).get("data")
+        if data and mime == "text/html":
+            found.extend(links_in_html(_decode(data)))
+        elif data and mime == "text/plain":
+            found.extend(links_in_text(_decode(data)))
+        for sub in part.get("parts", []) or []:
+            walk(sub)
+
+    walk(payload)
+    return dedupe(found)
+
+
 class GmailClient:
     """Thin wrapper over the Gmail API. `service_factory` is called lazily so
     Gabe starts even before Gmail is authorised (tools then return an error)."""
@@ -153,6 +173,7 @@ class GmailClient:
             "date": h.get("date"),
             "labels": m.get("labelIds", []),
             "body": body[:MAX_BODY_CHARS] + ("\n[...truncated]" if truncated else ""),
+            "links": extract_links(payload),
         }
 
     def address(self) -> str:
