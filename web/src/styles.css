@@ -885,6 +885,7 @@ li[data-status="waiting"] .agent-state { background: var(--approvals); color: #1
 
 .nowrap { flex-wrap: nowrap; }
 .nobreak { white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pre-wrap { white-space: pre-wrap; }
 .between { justify-content: space-between; }
 .end { justify-content: flex-end; }
@@ -908,6 +909,7 @@ li[data-status="waiting"] .agent-state { background: var(--approvals); color: #1
 .inset-icon { padding: 0 16px 12px 40px; }
 .flush { display: block; padding: 0; }
 .over-sheet { z-index: 35; }
+.divider { border: 0; border-top: 1px solid var(--line); margin: 0; width: 100%; }
 .fact-key { max-width: 220px; }
 .search-md { max-width: 420px; }
 .search-sm { min-width: 180px; max-width: 320px; }

@@ -80,6 +80,13 @@ def friendly_error(e: BaseException) -> str:
         )
     if name in ("APIConnectionError", "ConnectError", "ConnectTimeout"):
         return "Gabe couldn't reach its AI model. Check the internet connection, then try again."
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    if name == "HTTPStatusError" and status in (401, 403):  # an OpenAI-compatible provider
+        host = getattr(getattr(e, "request", None), "url", None)
+        return (f"Gabe couldn't sign in to {getattr(host, 'host', None) or 'an AI provider'}. Its API key is "
+                "missing or wrong: check it in Settings → Advanced.")
+    if name == "HTTPStatusError" and status == 429:
+        return "An AI provider Gabe uses is busy right now (rate limit). Wait a minute and try again."
     if name == "RateLimitError":
         return "Gabe's AI model is busy right now (rate limit). Wait a minute and try again."
     if "invalid_grant" in text or "Token has been expired" in text:

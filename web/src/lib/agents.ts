@@ -36,4 +36,10 @@ export function nowText(a: Agent): string {
 export const MODELS: Record<string, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
 /** One word on what each model is for, shown beside its name where you pick one. */
 export const MODEL_HINT: Record<string, string> = { haiku: "fastest", sonnet: "balanced", opus: "most capable" };
-export const modelLabel = (m?: string | null) => (m ? MODELS[m] ?? m : "Default");
+/** A tier's name, or a model on a provider ("zai:glm-5.3") as "glm-5.3 · zai". */
+export const modelLabel = (m?: string | null) => {
+  if (!m) return "Default";
+  if (MODELS[m]) return MODELS[m];
+  const i = m.indexOf(":");
+  return i > 0 ? `${m.slice(i + 1)} · ${m.slice(0, i)}` : m;
+};

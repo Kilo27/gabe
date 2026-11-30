@@ -162,13 +162,18 @@ def endpoint(provider: dict | None, settings: dict, environ) -> dict | None:
     provider = provider or {"kind": "anthropic"}
     kind = provider.get("kind", "anthropic")
     model = settings.get("model") or provider.get("model")
+    if model:  # a model reference to the main provider ("anthropic:claude-…") → the bare id
+        from gabe.providers import main_name
+
+        prefix = main_name(provider) + ":"
+        model = model[len(prefix):] if str(model).startswith(prefix) else model
     if settings.get("base_url"):
         return {"base_url": expand(str(settings["base_url"])),
                 "auth_token": expand(str(settings.get("auth_token") or provider.get("api_key") or "")),
                 "model": model, "custom": True}
     if kind == "openai_compatible":
         base = re.sub(r"/v1/?$", "", str(provider.get("base_url") or "http://localhost:8000/v1").rstrip("/"))
-        return {"base_url": base, "auth_token": str(provider.get("api_key") or "EMPTY"),
+        return {"base_url": expand(base), "auth_token": expand(str(provider.get("api_key") or "")) or "EMPTY",
                 "model": model, "custom": True}
     # Anthropic: the same key (and endpoint, if Gabe uses one) the Anthropic client resolves.
     key, token = environ.get("ANTHROPIC_API_KEY"), environ.get("ANTHROPIC_AUTH_TOKEN")

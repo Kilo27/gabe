@@ -328,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("schedule", help="Run forever, producing the daily briefing at the configured time")
     usage = sub.add_parser("usage", help="Token usage and estimated cost from data/usage.jsonl")
     usage.add_argument("--since", help="Only calls on or after this date (YYYY-MM-DD, UTC)")
-    usage.add_argument("--by", default="user,task,model", help="Group by any of user,task,model,agent (default: user,task,model)")
+    usage.add_argument("--by", default="user,task,model", help="Group by any of user,task,provider,model,agent (default: user,task,model)")
     auth = sub.add_parser("auth", help="Authorise an integration")
     auth.add_argument("service", choices=["gmail", "calendar"])
     sub.add_parser("check", help="Check the config folder (after editing it by hand or with Claude Code)")
