@@ -1,7 +1,7 @@
 """Calendar: see what's on, find free time, and book, move or cancel meetings.
 
 Backends (config `settings.backend`):
-- `google` : a Google Calendar via the Calendar API (sign in from Settings → Calendar, or
+- `google` : a Google Calendar via the Calendar API (sign in from Settings → Connections, or
              `gabe auth calendar`). Uses the same Google OAuth client as Gmail.
 - `local`  : a practice calendar in data/calendar/events.json. Nobody is invited. For trials.
 

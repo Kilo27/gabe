@@ -23,7 +23,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",    # read and change events
     "https://www.googleapis.com/auth/calendar.freebusy",  # when colleagues are busy (no details)
 ]
-NOT_SIGNED_IN = "Google Calendar isn't signed in. Use Sign in with Google in Settings → Calendar."
+NOT_SIGNED_IN = "Google Calendar isn't signed in. Use Sign in with Google in Settings → Connections."
 MAX_DESCRIPTION_CHARS = 4_000
 
 

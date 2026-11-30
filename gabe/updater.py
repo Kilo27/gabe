@@ -14,7 +14,7 @@ reinstalls Gabe on this device:
 
 Macs need no GitHub token while the repository is public. Windows downloads a workflow
 artifact, which GitHub only hands out with a token (Contents: read and Actions: read). A token is
-found in the OS keychain (Settings → Updates), GABE_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN, or the
+found in the OS keychain (Settings → Advanced), GABE_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN, or the
 GitHub CLI's login.
 
 Settings (gabe.yaml):

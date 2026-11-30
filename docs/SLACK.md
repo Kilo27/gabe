@@ -16,11 +16,11 @@ app can do both.
 
 ## Set it up
 
-1. Settings → Slack → **Turn on**.
+1. Settings → Connections → Slack → **Turn on**.
 2. **Copy app manifest**, then **Create Slack app** → *From an app manifest*. (Already have the
    FAQ bot's app? Paste the new manifest over it under *App Manifest*; it adds the user scopes.)
 3. *Install App* → install (or reinstall) to the workspace. Copy the **User OAuth Token**
-   (`xoxp-…`) into Settings → Slack. It's kept in the keychain, never in `gabe.yaml`.
+   (`xoxp-…`) into Settings → Connections → Slack. It's kept in the keychain, never in `gabe.yaml`.
 4. Pick the channels to watch, if any. DMs and group DMs are on by default.
 
 The status shows **Watching** with your name once it has read Slack. **Check now** reads it
