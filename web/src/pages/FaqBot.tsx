@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, Hash, Loader2, Lock, MessageCircleQuestion, Send, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, BookPlus, CheckCircle2, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, Hash, Loader2, Lock, MessageCircleQuestion, Send, Trash2, Upload } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { api, native, type Faq, type FaqAnswer, type FaqChannel, type FaqDoc, type FaqQuestion } from "../api";
@@ -170,10 +170,10 @@ function TryIt({ f }: { f: Faq }) {
   );
 }
 
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Check({ label, checked, onChange, disabled, title }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
   return (
-    <label className="check">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> {label}
+    <label className="check" title={title}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /> {label}
     </label>
   );
 }
@@ -369,11 +369,56 @@ function SlackSection({ f }: { f: Faq }) {
   );
 }
 
+/** A question the bot couldn't answer that isn't in the FAQ yet. */
+const isGap = (q: FaqQuestion) => q.outcome === "unanswered" && !q.resolved?.saved;
+
+function outcomeChip(q: FaqQuestion) {
+  if (q.outcome === "unanswered") {
+    if (q.resolved?.saved) return { label: "In FAQ", hue: "tasks" as const };
+    if (q.resolved?.posted) return { label: "Replied", hue: "tasks" as const };
+    if (q.team_replies?.length) return { label: "Team replied", hue: "approvals" as const };
+  }
+  return OUTCOMES[q.outcome] ?? { label: q.outcome, hue: "neutral" as const };
+}
+
+/** Answer a missed question: save it to the FAQ, post it in the customer's thread, or both. */
+function AnswerForm({ q, f }: { q: FaqQuestion; f: Faq }) {
+  const team = q.team_replies ?? [];
+  const blocked = f.reply_rule === "deny" ? "Blocked by rules" : f.status.state !== "connected" ? "Slack isn't connected" : "";
+  const [question, setQuestion] = useState(q.resolved?.question ?? q.text);
+  const [answer, setAnswer] = useState(q.resolved?.answer ?? team.map((r) => r.text).join("\n\n"));
+  const [reply, setReply] = useState(!blocked && !q.resolved?.posted && team.length === 0);
+  const [save, setSave] = useState(true);
+  const done = reply && save ? "Sent and saved" : reply ? "Sent" : "Saved to FAQ";
+  const send = useFaqMutation(() => api.post<Faq>(`/api/faq/questions/${q.id}/answer`, {
+    question: question.trim(), answer: answer.trim(), reply: reply && !blocked, save,
+  }), done);
+  const names = [...new Set(team.map((r) => r.user_name))].join(", ");
+  return (
+    <form className="stack mt-12" onSubmit={(e) => { e.preventDefault(); send.mutate(undefined); }}>
+      {save && <Field label="Question"><input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} /></Field>}
+      <Field label="Answer" hint={team.length > 0 && !q.resolved ? `From ${names}` : undefined}>
+        <textarea className="textarea" rows={4} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+      </Field>
+      <div className="row gap-24">
+        <Check label="Reply in Slack" checked={reply && !blocked} onChange={setReply} disabled={!!blocked} title={blocked || undefined} />
+        <Check label="Add to FAQ" checked={save} onChange={setSave} />
+      </div>
+      <div>
+        <button className="btn btn-primary" disabled={send.isPending || !answer.trim() || (save && !question.trim()) || !((reply && !blocked) || save)}>
+          {send.isPending ? <Loader2 size={15} className="spin" /> : reply && !blocked ? <Send size={15} /> : <BookPlus size={15} />}
+          {reply && !blocked && save ? "Send and save" : reply && !blocked ? "Send" : "Save"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Questions({ f }: { f: Faq }) {
   const [filter, setFilter] = useState<"all" | "unanswered">("all");
   const [open, setOpen] = useState<string | null>(null);
-  const rows = f.questions.filter((q) => filter === "all" || q.outcome === "unanswered");
-  const unanswered = f.questions.filter((q) => q.outcome === "unanswered").length;
+  const rows = f.questions.filter((q) => filter === "all" || isGap(q));
+  const unanswered = f.questions.filter(isGap).length;
   return (
     <Section title="Questions" aside={
       <Segmented label="Show" value={filter} onChange={setFilter} options={[
@@ -384,8 +429,9 @@ function Questions({ f }: { f: Faq }) {
       {rows.length === 0 ? <p className="muted">None yet.</p> : (
         <ul className="mailboxes">
           {rows.map((q: FaqQuestion) => {
-            const o = OUTCOMES[q.outcome] ?? { label: q.outcome, hue: "neutral" as const };
+            const o = outcomeChip(q);
             const isOpen = open === q.id;
+            const missed = q.outcome === "unanswered";
             return (
               <li key={q.id} className="flush">
                 <button className="faq-q" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : q.id)}>
@@ -395,13 +441,14 @@ function Questions({ f }: { f: Faq }) {
                   </span>
                   <Chip hue={o.hue} dot>{o.label}</Chip>
                 </button>
-                {isOpen && (q.reply || q.error || q.used?.length) && (
+                {isOpen && (q.reply || q.error || q.used?.length || missed) && (
                   <div className="inset">
                     {q.reply && <div className="letter"><div className="letter-body">{q.reply}</div></div>}
                     {q.error && <p className="faint">{q.error}</p>}
                     {q.used && q.used.length > 0 && (
                       <div className="row gap-8 mt-8">{q.used.map((u, i) => <Chip key={i} hue="settings">{u}</Chip>)}</div>
                     )}
+                    {missed && <AnswerForm key={q.resolved?.ts ?? "new"} q={q} f={f} />}
                   </div>
                 )}
               </li>

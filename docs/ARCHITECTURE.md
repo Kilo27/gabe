@@ -113,7 +113,11 @@ goes whole into a cached system prompt, a large one is searched first by a plugg
 inside the app and follows settings and token changes. Posting is the `reply_on_slack` tool
 (external), decided by `Policy` like any other: "ask" goes through the app's approval queue.
 Questions and outcomes go to `data/faq/questions.jsonl`; answers to the audit log; tokens to
-the usage log as task `faq`.
+the usage log as task `faq`. Misses feed back into the FAQ (`learn.py`): a person's answer from
+the app goes to `Team answers.json` in the FAQ folder (JSON, so no line of it can be misread as a
+heading or a question) and/or is posted in the thread by the person; a team member's reply in a
+thread the bot gave up on is noted for review instead of being answered. Both are kept in
+`data/faq/followups.json` by question id, since the questions log is append-only.
 
 **Watching the user's Slack.** `gabe/slack_watch.py`, separate from the FAQ bot: it reads Slack
 *as the user* (a user token, `xoxp-`, scopes in `USER_SCOPES`, added to the same app manifest).

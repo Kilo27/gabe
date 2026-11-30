@@ -30,6 +30,7 @@ from gabe.audit import AuditLog
 from gabe.config import Config
 from gabe.faq.answer import (ANSWERED, NO_FAQ, NOT_A_QUESTION, NOT_COVERED, FaqResponder, cant_answer,
                              looks_like_question)
+from gabe.faq.learn import LOOKBACK, Followups, unanswered_in_thread
 from gabe.faq.settings import FaqSettings, SlackSettings
 from gabe.integrations._store import JsonStore
 from gabe.policy import Approver, Decision, Policy, deny_all
@@ -105,9 +106,31 @@ class QuestionLog:
                 continue
         return out
 
+    def find(self, question_id: str) -> dict[str, Any] | None:
+        """One question by id (the newest record with it)."""
+        return next((q for q in self.recent(10**9) if q.get("id") == question_id), None)
+
 
 def question_log(cfg: Config) -> QuestionLog:
     return QuestionLog(cfg.data_dir / "faq" / "questions.jsonl")
+
+
+_SLACK_ERRORS = {
+    "not_in_channel": "Gabe isn't in that channel any more.",
+    "channel_not_found": "That channel doesn't exist any more.",
+    "is_archived": "That channel is archived.",
+    "invalid_auth": "Slack didn't accept a token.",
+    "not_authed": "Slack didn't accept a token.",
+    "account_inactive": "That Slack app has been removed.",
+    "ratelimited": "Slack is busy. Try again in a minute.",
+}
+
+
+def slack_error(e: Exception) -> str:
+    """A Slack API failure in plain words."""
+    m = re.search(r"'error': '([a-z_]+)'", str(e))
+    code = m.group(1) if m else ""
+    return _SLACK_ERRORS.get(code, f"Slack said {code}." if code else "Slack didn't respond.")
 
 
 def _ok(resp: Any) -> dict[str, Any]:
@@ -318,6 +341,11 @@ class SlackFaqBot:
                 return "ignored"
         elif s.channels and channel not in {self.channel_id(c) for c in s.channels}:
             return "ignored"
+        mentioned = bool(self.bot_user_id) and f"<@{self.bot_user_id}>" in text
+        thread_ts = event.get("thread_ts")
+        if thread_ts and thread_ts != ts and channel_type != "im" and not mentioned \
+                and self._team_reply(cfg, s, uid, channel, thread_ts, ts, text):
+            return "team_reply"
         if uid in s.staff:
             return "staff"
         person = self.user(uid)
@@ -326,9 +354,7 @@ class SlackFaqBot:
         if s.answer == "external" and not (person["external"] or (event.get("user_team") and event["user_team"] != self.team_id)):
             return "staff"
 
-        mentioned = bool(self.bot_user_id) and f"<@{self.bot_user_id}>" in text
         question = self._strip(text)
-        thread_ts = event.get("thread_ts")
         history: list[tuple[str, str]] = []
         if thread_ts and thread_ts != ts:
             history, bot_in, others = self._thread_history(channel, thread_ts, ts, uid)
@@ -340,7 +366,7 @@ class SlackFaqBot:
 
         where = self.channel_name(channel, channel_type)
         qlog = question_log(cfg)
-        base = {"channel": channel, "channel_name": where, "user": uid, "user_name": person["name"],
+        base = {"id": uuid.uuid4().hex[:10], "channel": channel, "channel_name": where, "user": uid, "user_name": person["name"],
                 "text": question, "message_ts": ts, "thread_ts": reply_ts}
 
         if not self._within_limit(uid, s.per_user_per_hour):
@@ -416,6 +442,25 @@ class SlackFaqBot:
         qlog.add(**base, outcome=outcome, reply=args["reply"], posted=True, edited=args["reply"] != text, **extra)
         return outcome
 
+    def _team_reply(self, cfg: Config, s: SlackSettings, uid: str, channel: str, thread_ts: str, ts: str,
+                    text: str) -> bool:
+        """Someone on the team answering in the thread of a question the bot couldn't answer. Their
+        reply is noted, so the app can offer it as an FAQ entry, and the bot stays out of it.
+        True when that's what this message is."""
+        q = unanswered_in_thread(question_log(cfg).recent(LOOKBACK), channel, thread_ts)
+        if q is None or q.get("user") == uid:
+            return False  # not a thread it gave up on, or the customer following up
+        person = self.user(uid)
+        if person.get("bot") or (person.get("external") and uid not in s.staff):
+            return False  # guests and other workspaces are customers, not the team
+        Followups(cfg.data_dir).team_reply(q["id"], user=uid, user_name=person["name"], text=self._strip(text), ts=ts)
+        return True
+
+    def post_answer(self, question: dict[str, Any], text: str) -> None:
+        """Post a person's answer to a logged question, in its thread (or its direct message)."""
+        self.web.chat_postMessage(channel=question["channel"], thread_ts=question.get("thread_ts"), text=text,
+                                  unfurl_links=False, unfurl_media=False)
+
     def _escalate(self, cfg: Config, s: SlackSettings, base: dict[str, Any]) -> bool:
         """No answer in the FAQ: tell the team and/or make a task. True if either happened."""
         told = False
@@ -445,6 +490,7 @@ class SlackFaqBot:
                 "status": "open",
                 "created": now(),
                 "source": "slack",
+                "faq_question": base["id"],  # closed when someone answers it from the app
             }
             JsonStore(cfg.data_dir / "tasks" / "tasks.json", {"tasks": []}).update(lambda d: d["tasks"].append(task))
             told = True

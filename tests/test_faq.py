@@ -425,3 +425,101 @@ def test_says_when_it_cant_answer_and_where_to_look(tmp_path, slack_cfg):
     load, web = slack_cfg({"unanswered": {"say_so": False}}), FakeSlack()
     b, _ = bot(load, web, [said(why="not_covered", redirect="Not sure.")])
     assert b.handle(msg("gift cards?")) == "unanswered" and web.posts == []
+
+
+# -- learning from questions it couldn't answer -----------------------------------------
+
+def test_team_answers_document(tmp_path):
+    from gabe.faq.learn import TEAM_DOC, add_team_answer
+
+    folder = tmp_path / "faq"
+    # Saved as JSON, so lines that look like headings or questions stay part of the answer.
+    assert add_team_answer(folder, "Do you sell gift cards?", "Yes:\n# at acme.com/gift\nQ3 offers too.") == TEAM_DOC
+    assert FaqLibrary(folder).entries()[0].answer == "Yes:\n# at acme.com/gift\nQ3 offers too."
+    add_team_answer(folder, "Can I pay in euro?", "Yes.")
+    add_team_answer(folder, "do you sell gift cards? ", "Yes, at acme.com/gift.")  # same question: answer replaced
+    assert [(e.question, e.answer) for e in FaqLibrary(folder).entries()] == [
+        ("Do you sell gift cards?", "Yes, at acme.com/gift."), ("Can I pay in euro?", "Yes.")]
+    with pytest.raises(ValueError):
+        add_team_answer(folder, "", "Yes.")
+    (folder / TEAM_DOC).write_text("{broken")
+    with pytest.raises(ValueError, match="can't be read"):
+        add_team_answer(folder, "Open on Sundays?", "No.")
+    assert (folder / TEAM_DOC).read_text() == "{broken"  # never overwritten
+
+
+def test_team_replies_in_a_missed_thread_are_noted(slack_cfg):
+    from gabe.faq.learn import Followups
+
+    web = FakeSlack(users={"UGUEST": {"id": "UGUEST", "is_restricted": True, "team_id": "T1"}})
+    load = slack_cfg({"unanswered": {"create_task": True}})
+    b, _ = bot(load, web, [said(why="not_covered"), said("Someone from the team has it.")])
+    assert b.handle(msg("do you sell gift cards?", ts="1.0")) == "unanswered"
+    qid = question_log(load()).recent()[0]["id"]
+    task = json.loads((load().data_dir / "tasks" / "tasks.json").read_text())["tasks"][0]
+    assert task["faq_question"] == qid
+    posts = len(web.posts)
+
+    # Someone on the team answers in the thread: noted for the FAQ, and the bot stays out of it.
+    assert b.handle(msg("Yes! acme.com/gift", user="USAM", ts="1.2", thread_ts="1.0")) == "team_reply"
+    assert Followups(load().data_dir).all()[qid]["team_replies"] == [
+        {"user": "USAM", "user_name": "USAM", "text": "Yes! acme.com/gift", "ts": "1.2"}]
+    # Guests aren't the team, and the customer following up isn't either.
+    web.replies = [{"ts": "1.0", "user": "UCUST", "text": "do you sell gift cards?"},
+                   {"ts": "1.2", "user": "USAM", "text": "Yes! acme.com/gift"}]
+    assert b.handle(msg("same here?", user="UGUEST", ts="1.3", thread_ts="1.0")) == "ignored"
+    assert b.handle(msg("thanks, how much?", ts="1.4", thread_ts="1.0")) == "ignored"  # a person took over
+    assert len(Followups(load().data_dir).all()[qid]["team_replies"]) == 1 and len(web.posts) == posts
+    # Mentioning the bot asks it something, rather than answering the customer.
+    assert b.handle(msg("<@UBOT> can you check?", user="USAM", ts="1.5", thread_ts="1.0")) == ANSWERED
+
+
+def test_app_answers_a_missed_question(tmp_path, slack_cfg):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    import gabe.web.server as server
+    from gabe.faq.learn import TEAM_DOC
+
+    load = slack_cfg({"unanswered": {"create_task": True}})
+    b, _ = bot(load, FakeSlack(), [said(why="not_covered")])
+    assert b.handle(msg("do you sell gift cards?")) == "unanswered"
+    qid = question_log(load()).recent()[0]["id"]
+    c = TestClient(server.create_app(tmp_path / "gabe.yaml", run_schedules=False, run_slack=False))
+    url = f"/api/faq/questions/{qid}/answer"
+    mine = lambda r: next(q for q in r.json()["questions"] if q["id"] == qid)  # noqa: E731
+
+    assert c.post("/api/faq/questions/nope/answer", json={"answer": "Yes.", "save": True}).status_code == 404
+    assert c.post(url, json={"answer": " ", "save": True}).status_code == 400
+    assert c.post(url, json={"answer": "Yes.", "reply": True}).json()["detail"] == "Slack isn't connected."
+
+    # Saved to the FAQ: the bot can answer it next time, and the task it made is closed.
+    r = c.post(url, json={"question": "Do you sell gift cards?", "answer": "Yes, at acme.com/gift.", "save": True})
+    assert mine(r)["resolved"]["saved"] is True and mine(r)["resolved"]["posted"] is False
+    doc = c.get(f"/api/faq/documents/{TEAM_DOC}").json()
+    assert [(i["question"], i["answer"]) for i in doc["items"]] == [("Do you sell gift cards?", "Yes, at acme.com/gift.")]
+    assert json.loads((tmp_path / "data" / "tasks" / "tasks.json").read_text())["tasks"][0]["status"] == "done"
+
+    # Posted in the customer's thread as the bot. The person sending it is the approval.
+    posted = []
+    c.app.state.slack.bot = lambda: SimpleNamespace(post_answer=lambda q, text: posted.append((q["channel"], q["thread_ts"], text)))
+    r = c.post(url, json={"answer": "Yes, at acme.com/gift.", "reply": True})
+    assert posted == [("CHELP", "1.1", "Yes, at acme.com/gift.")]
+    assert mine(r)["resolved"]["posted"] is True and mine(r)["resolved"]["saved"] is True  # saved earlier still counts
+
+    def refuse(q, text):
+        raise RuntimeError("The server responded with: {'ok': False, 'error': 'not_in_channel'}")
+    c.app.state.slack.bot = lambda: SimpleNamespace(post_answer=refuse)
+    r = c.post(url, json={"question": "Gift cards in euro?", "answer": "Yes.", "reply": True, "save": True})
+    assert r.status_code == 502
+    assert r.json()["detail"] == "Saved to the FAQ, but it wasn't posted. Gabe isn't in that channel any more."
+
+    raw = yaml.safe_load((tmp_path / "gabe.yaml").read_text())
+    raw["policy"] = {"tools": {"reply_on_slack": "deny"}}
+    (tmp_path / "gabe.yaml").write_text(yaml.safe_dump(raw))
+    assert c.post(url, json={"answer": "Yes.", "reply": True}).json()["detail"] == "Your approval rules block answers on Slack."
+
+    audit = [json.loads(x) for x in (tmp_path / "data" / "audit.jsonl").read_text().splitlines()]
+    mine_audit = [(a["tool"], a["outcome"]) for a in audit if a["agent"] == server.PERSON]
+    assert mine_audit == [("add_faq_entry", "ok"), ("reply_on_slack", "ok"), ("add_faq_entry", "ok"), ("reply_on_slack", "error")]
