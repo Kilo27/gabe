@@ -34,7 +34,7 @@ from gabe.faq.learn import LOOKBACK, Followups, unanswered_in_thread
 from gabe.faq.settings import FaqSettings, SlackSettings
 from gabe.integrations._store import JsonStore
 from gabe.policy import Approver, Decision, Policy, deny_all
-from gabe.providers import Provider, make_provider
+from gabe.providers import Provider
 from gabe.tools.registry import Risk, Tool, schema
 from gabe.usage import UsageLog
 
@@ -148,7 +148,7 @@ class SlackFaqBot:
                  on_usage: Callable[[dict[str, Any]], None] | None = None) -> None:
         self.load_config = load_config
         self.web = web
-        self.provider_factory = provider_factory or (lambda cfg: make_provider(cfg.provider))
+        self.provider_factory = provider_factory or (lambda cfg: cfg.make_provider())
         self.approver = approver
         self.on_usage = on_usage or (lambda u: None)
         ident = _ok(web.auth_test())

@@ -385,3 +385,57 @@ def test_picked_up_work_is_announced_too(config_file, monkeypatch):
     c, _ = _client(config_file, monkeypatch, [StepResult("Done now.", [], "done")])
     [n] = _notices(c, 1)
     assert n["kind"] == "done" and n["session_id"] == "s1"
+
+
+def test_add_a_provider_and_put_a_tier_on_it(config_file, monkeypatch):
+    import yaml
+
+    import gabe.desktop
+
+    stored = {}
+    monkeypatch.setattr(gabe.desktop, "set_secret", lambda k, v: stored.__setitem__(k, v))  # never the real keychain
+    c = TestClient(create_app(config_file))
+    s = c.put("/api/settings/providers/zai", json={"kind": "openai_compatible", "base_url": "https://api.z.ai/api/paas/v4/",
+                                                   "key": "zk-123"}).json()
+    assert stored == {"ZAI_API_KEY": "zk-123"}
+    raw = yaml.safe_load(config_file.read_text())
+    assert raw["providers"]["zai"] == {"kind": "openai_compatible", "base_url": "https://api.z.ai/api/paas/v4",
+                                       "api_key": "${ZAI_API_KEY}"}  # the key itself never goes in gabe.yaml
+    assert [p["name"] for p in s["models"]["providers"]] == ["anthropic", "zai"]
+
+    assert c.put("/api/settings/models", json={"tiers": {"haiku": "nope:x"}}).status_code == 200  # bare id on main
+    assert c.put("/api/settings/models", json={"tiers": {"turbo": "zai:glm"}}).status_code == 400
+    s = c.put("/api/settings/models", json={"gabe": "anthropic:claude-opus-5-5",
+                                            "tiers": {"haiku": "zai:glm-5.3-flash", "sonnet": "claude-sonnet-5-5"}}).json()
+    assert s["models"]["tiers"]["haiku"] == "zai:glm-5.3-flash" and s["models"]["gabe"] == "anthropic:claude-opus-5-5"
+    raw = yaml.safe_load(config_file.read_text())
+    assert raw["provider"]["model"] == "claude-opus-5-5" and raw["provider"]["tiers"]["haiku"] == "zai:glm-5.3-flash"
+
+    r = c.delete("/api/settings/providers/zai")
+    assert r.status_code == 400 and "haiku" in r.json()["detail"]  # still in use
+    c.put("/api/settings/models", json={"tiers": {"haiku": "claude-haiku-5-5"}})
+    assert c.delete("/api/settings/providers/zai").status_code == 200
+    assert "providers" not in yaml.safe_load(config_file.read_text()) and stored["ZAI_API_KEY"] is None
+    assert c.delete("/api/settings/providers/anthropic").status_code == 400
+    assert c.put("/api/settings/providers/Bad Name", json={"base_url": "https://x"}).status_code == 400
+
+
+def test_agents_show_a_model_on_another_provider(config_file, monkeypatch):
+    import json as _json
+
+    import yaml
+
+    from gabe.config import load_config
+    from gabe.team import Member, Team, save_team
+
+    cfg = load_config(config_file)
+    save_team(cfg.root / "team.yaml", Team([Member(id="picked", name="Picked")]))
+    raw = yaml.safe_load(config_file.read_text())
+    raw.pop("delegates", None)
+    raw.update(team_file="team.yaml", providers={"zai": {"kind": "openai_compatible", "base_url": "https://z"}},
+               provider={"kind": "anthropic", "model": "zai:glm-5.3", "tiers": {"haiku": "zai:glm-5.3-flash"}})
+    config_file.write_text(yaml.safe_dump(raw))
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.data_dir / "usage.jsonl").write_text(_json.dumps({"agent": "Picked", "provider": "zai", "model": "glm-5.3-flash"}))
+    rows = {a["id"]: a for a in TestClient(create_app(config_file)).get("/api/agents").json()["agents"]}
+    assert rows["chief"]["model_in_use"] == "zai:glm-5.3" and rows["picked"]["model_in_use"] == "haiku"

@@ -19,7 +19,7 @@ from gabe.config import Config, load_config
 from gabe.integrations import load_integrations
 from gabe.policy import Decision, Policy, deny_all
 from gabe.prompts import chief_of_staff_prompt
-from gabe.providers import Provider, make_provider
+from gabe.providers import Provider
 from gabe.tools.registry import Risk, ToolRegistry
 from gabe.usage import UsageLog, resolve_user
 
@@ -66,7 +66,7 @@ def build_briefer(cfg: Config, provider: Provider | None = None, on_event: Event
     policy = Policy(defaults={Risk.READ: Decision.ALLOW, Risk.WRITE: Decision.DENY, Risk.EXTERNAL: Decision.DENY})
     return Agent(
         name=f"{cfg.assistant_name} (briefing)",
-        provider=provider or make_provider(cfg.provider),
+        provider=provider or cfg.make_provider(),
         system=chief_of_staff_prompt(cfg),
         registry=registry.subset(read_only),
         policy=policy,

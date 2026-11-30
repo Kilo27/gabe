@@ -30,7 +30,6 @@ from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService
 from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
 from gabe.policy import Decision, Declined, Policy
-from gabe.providers import make_provider
 from gabe.tools.registry import Risk, Tool, ToolRegistry
 from gabe.updater import TOKEN_NAME, UpdateError, Updater, UpdateSettings
 from gabe.web.state import WebState, check_args, friendly_error, new_id, now
@@ -43,7 +42,7 @@ DECISIONS = ("allow", "ask", "deny")
 
 def faq_provider(cfg):
     """The model the FAQ bot answers with (tests swap this out)."""
-    return make_provider(cfg.provider)
+    return cfg.make_provider()
 
 
 def create_app(config_path: str | Path, token: str | None = None, desktop: bool = False,
@@ -871,6 +870,10 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             integrations.append(entry)
         provider = {k: v for k, v in (cfg.provider or {}).items() if "key" not in k.lower()}
         provider["key_set"] = bool(os.environ.get("ANTHROPIC_API_KEY"))
+        try:
+            models = models_settings(cfg)
+        except ValueError as e:  # e.g. two providers with one name: show it, don't break Settings
+            models = {"providers": [], "gabe": "", "tiers": {}, "pricing": {}, "error": str(e)}
         usage_days = state.usage.load()["days"]
         return {
             "assistant_name": cfg.assistant_name,
@@ -887,6 +890,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             },
             "all_tools": team_skills(cfg),
             "provider": provider,
+            "models": models,
             "integrations": integrations,
             "playbooks": playbooks,
             "usage": [{"date": k, **v} for k, v in sorted(usage_days.items(), reverse=True)[:30]],
@@ -988,6 +992,183 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         state.sessions.reset_idle()  # rebuild agents so they pick up the new key
         person_audit("edit_settings", {"section": "model", "action": "api key " + ("set" if key else "removed")})
         return {"key_set": bool(key)}
+
+    # -- providers and models ------------------------------------------------------
+    # Several providers at once; Gabe's own model and each tier can be on any of them.
+
+    from gabe.providers import KINDS, all_specs, has_key, key_env, main_name, own_model, split_ref, tier_models
+
+    def models_settings(cfg) -> dict:
+        main = main_name(cfg.provider)
+        rows = []
+        for name, spec in all_specs(cfg.provider, cfg.providers).items():
+            rows.append({
+                "name": name, "kind": spec.get("kind", "anthropic"), "main": name == main,
+                "base_url": spec.get("base_url") or "", "key_set": has_key(spec),
+                "max_tokens_param": spec.get("max_tokens_param") or "max_tokens",
+            })
+        tiers = tier_models(cfg.provider, cfg.providers)
+        return {"providers": rows, "gabe": own_model(cfg.provider, cfg.providers),
+                "tiers": {t: tiers.get(t, "") for t in MODEL_TIERS}, "pricing": cfg.pricing or {}}
+
+    def store_key(env: str, value: str | None) -> None:
+        try:
+            from gabe.desktop import set_secret
+
+            set_secret(env, value)
+        except Exception:
+            if desktop:
+                bad("Couldn't save the key to the keychain.")
+            if value:  # browser/dev mode without a keychain: this run only
+                os.environ[env] = value
+            else:
+                os.environ.pop(env, None)
+
+    def models_in_use(raw: dict) -> dict[str, str]:
+        """What uses a provider: Gabe's model, the tiers, the FAQ bot. ref → who."""
+        p = raw.get("provider") or {"kind": "anthropic"}
+        out = {str(p.get("model") or ""): "Gabe"}
+        for tier, ref in (p.get("tiers") or {}).items():
+            out.setdefault(str(ref), tier)
+        for spec in raw.get("integrations") or []:
+            if isinstance(spec, dict) and spec.get("name") == "faq" and (spec.get("settings") or {}).get("model"):
+                out.setdefault(str(spec["settings"]["model"]), "FAQ bot")
+        return out
+
+    @app.put("/api/settings/models")
+    def save_models(payload: dict = Body(...)):
+        """Gabe's own model and the model behind each tier, each "<provider>:<model>"."""
+        cfg = state.config()
+        specs = all_specs(cfg.provider, cfg.providers)
+        main = main_name(cfg.provider)
+
+        def check(ref: Any, what: str) -> str:
+            ref = str(ref or "").strip()
+            name, model = split_ref(ref, specs, main)
+            if not model.strip() or model != model.strip():
+                bad(f"Pick a model for {what}.")
+            # Stored bare on the main provider (as before), qualified on any other.
+            return model if name == main else f"{name}:{model}"
+
+        tiers = payload.get("tiers") or {}
+        unknown = sorted(set(tiers) - set(MODEL_TIERS))
+        if unknown:
+            bad(f"Unknown tier: {', '.join(unknown)}.")
+        new_tiers = {t: check(ref, t.capitalize()) for t, ref in tiers.items() if str(ref or "").strip()}
+        gabe = check(payload["gabe"], cfg.assistant_name) if payload.get("gabe") else None
+
+        def fn(raw):
+            p = raw.setdefault("provider", {"kind": "anthropic"}) or {"kind": "anthropic"}
+            if gabe:
+                p["model"] = gabe
+            if "tiers" in payload:
+                p["tiers"] = new_tiers
+            raw["provider"] = p
+
+        state.edit_config(fn)
+        state.sessions.reset_idle()
+        person_audit("edit_settings", {"section": "model", "action": "models", "gabe": gabe, "tiers": new_tiers})
+        return settings()
+
+    PROVIDER_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+    @app.put("/api/settings/providers/{name}")
+    def save_provider(name: str, payload: dict = Body(...)):
+        """Add or change a provider. Its key goes in the keychain; gabe.yaml gets ${NAME_API_KEY}."""
+        cfg = state.config()
+        main = main_name(cfg.provider)
+        kind = str(payload.get("kind") or "openai_compatible")
+        if kind not in KINDS:
+            bad(f"Kind must be one of: {', '.join(KINDS)}.")
+        key = payload.get("key")
+        key = None if key is None else str(key).strip()
+        if key and any(c.isspace() for c in key):
+            bad("That doesn't look like an API key.")
+        if name == main:
+            # The main provider is set up in gabe.yaml; here only its key changes.
+            env = "ANTHROPIC_API_KEY" if kind == "anthropic" and not (cfg.provider or {}).get("api_key") else None
+            if env is None:
+                bad("Change the main provider in gabe.yaml.")
+            if key is not None:
+                store_key(env, key or None)
+                state.sessions.reset_idle()
+                person_audit("edit_settings", {"section": "model", "action": f"{name} key " + ("set" if key else "removed")})
+            return settings()
+        if not PROVIDER_NAME.fullmatch(name):
+            bad("Names are lower case letters, digits, - and _, starting with a letter.")
+        base_url = str(payload.get("base_url") or "").strip().rstrip("/")
+        if kind == "openai_compatible" and not re.fullmatch(r"https?://\S+", base_url):
+            bad("Give the server's address, e.g. https://api.openai.com/v1.")
+        env = key_env(name)
+        spec = {"kind": kind}
+        if base_url:
+            spec["base_url"] = base_url
+        needs_key = payload.get("needs_key", True)
+        if needs_key:
+            spec["api_key"] = "${" + env + "}"
+        if kind == "openai_compatible" and payload.get("max_tokens_param") == "max_completion_tokens":
+            spec["max_tokens_param"] = "max_completion_tokens"
+        if kind == "anthropic":
+            spec["refusal_fallback"] = not base_url  # the server-side fallback is Anthropic's own
+        if key is not None:
+            store_key(env, (key or None) if needs_key else None)
+
+        def fn(raw):
+            providers = raw.setdefault("providers", {}) or {}
+            old = providers.get(name) or {}
+            # Settings people added by hand (headers, extra_body, max_tokens…) stay.
+            keep = {k: v for k, v in old.items() if k not in ("kind", "base_url", "api_key", "max_tokens_param",
+                                                               "refusal_fallback")}
+            providers[name] = {**spec, **keep}
+            raw["providers"] = providers
+
+        state.edit_config(fn)
+        state.sessions.reset_idle()
+        person_audit("edit_settings", {"section": "model", "action": f"provider {name} saved",
+                                       "kind": kind, "base_url": base_url})
+        return settings()
+
+    @app.delete("/api/settings/providers/{name}")
+    def delete_provider(name: str):
+        cfg = state.config()
+        if name == main_name(cfg.provider):
+            bad("The main provider can't be removed.")
+        if name not in (cfg.providers or {}):
+            raise HTTPException(404, "No such provider.")
+        used = [who for ref, who in models_in_use(state.raw_config()).items() if ref.startswith(name + ":")]
+        if used:
+            bad(f"{', '.join(used)} still use{'s' if len(used) == 1 else ''} {name}. Pick other models first.")
+
+        def fn(raw):
+            providers = raw.get("providers") or {}
+            providers.pop(name, None)
+            if providers:
+                raw["providers"] = providers
+            else:
+                raw.pop("providers", None)
+
+        state.edit_config(fn)
+        try:
+            store_key(key_env(name), None)
+        except HTTPException:
+            pass  # the provider is gone either way; a stale keychain entry does no harm
+        person_audit("edit_settings", {"section": "model", "action": f"provider {name} removed"})
+        return settings()
+
+    @app.get("/api/settings/providers/{name}/models")
+    def provider_models(name: str):
+        """The models a provider offers. Doubles as a check that its address and key work."""
+        cfg = state.config()
+        router = cfg.make_provider()
+        try:
+            ids = router.backend(name).list_models()
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            if type(e).__name__ in ("APIConnectionError", "ConnectError", "ConnectTimeout", "ReadTimeout"):
+                bad(f"Couldn't reach {name}. Check its address and that it's running.")
+            bad(friendly_error(e))
+        return {"models": ids}
 
     # -- updates -----------------------------------------------------------------
 
@@ -1670,9 +1851,18 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         from gabe.providers import own_model, tier_models
         from gabe.usage import read_events
 
-        tier_of = {v: k for k, v in tier_models(cfg.provider).items()}
-        last_model = {e.get("agent"): e.get("model") for e in read_events(cfg.data_dir / "usage.jsonl")}
-        gabe_model = own_model(cfg.provider)
+        tiers = tier_models(cfg.provider, cfg.providers)
+        tier_of = {ref: t for t, ref in tiers.items()}
+        for t, ref in tiers.items():  # usage from before providers were recorded: bare model ids
+            tier_of.setdefault(ref.split(":", 1)[1], t)
+
+        def used_ref(e: dict) -> str | None:
+            if not e.get("model"):
+                return None
+            return f"{e['provider']}:{e['model']}" if e.get("provider") else e["model"]
+
+        last_model = {e.get("agent"): used_ref(e) for e in read_events(cfg.data_dir / "usage.jsonl")}
+        gabe_model = own_model(cfg.provider, cfg.providers)
         for r in rows:
             r["model_in_use"] = tier_of.get(gabe_model, gabe_model)
         for m in team.members:

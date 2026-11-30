@@ -52,6 +52,7 @@ class UsageLog:
             "task": task,
             "agent": agent,
             "model": usage.get("model"),
+            **({"provider": usage["provider"]} if usage.get("provider") else {}),
             **{k: int(usage.get(k) or 0) for k in TOKEN_KEYS},
         }
         with self._lock, self.path.open("a") as f:
@@ -75,7 +76,10 @@ def read_events(path: Path, since: str | None = None) -> list[dict[str, Any]]:
 
 def cost(event: dict[str, Any], pricing: dict[str, dict[str, float]]) -> float | None:
     """Dollar cost of one event, or None if its model has no price in config."""
-    prices = pricing.get(event.get("model") or "")
+    # "<provider>:<model>" first: the same model can cost different amounts from different providers.
+    model = event.get("model") or ""
+    prices = pricing.get(f"{event['provider']}:{model}") if event.get("provider") else None
+    prices = prices or pricing.get(model)
     if not prices:
         return None
     total = 0.0

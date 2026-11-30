@@ -423,8 +423,8 @@ def test_anthropic_tiers_and_haiku_skips_server_fallback():
     from gabe.providers import make_provider
 
     p = make_provider({"kind": "anthropic", "client": object(), "tiers": {"sonnet": "claude-sonnet-5"}})
-    assert p.for_tier("haiku").model == "claude-haiku-5-5"
-    assert p.for_tier("sonnet").model == "claude-sonnet-5"
+    assert p.for_tier("haiku").model == "anthropic:claude-haiku-5-5"
+    assert p.for_tier("sonnet").model == "anthropic:claude-sonnet-5"
     assert p.for_tier(None) is p
     assert "fallbacks" not in p.for_tier("haiku").start("s", [])._request()
     assert "fallbacks" in p.start("s", [])._request()

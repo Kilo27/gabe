@@ -129,6 +129,8 @@ export type McpServer = { name: string; state: "connected" | "error"; error: str
 
 export type PolicyRow = { name: string; risk: string; integration: string; description: string; decision: Decision; source: string };
 export type Decision = "allow" | "ask" | "deny";
+export type ProviderKind = "anthropic" | "openai_compatible";
+export type ProviderRow = { name: string; kind: ProviderKind; main: boolean; base_url: string; key_set: boolean | null; max_tokens_param: string };
 export type Settings = {
   assistant_name: string;
   company: { name: string; timezone: string; profile: string; facts: Record<string, string> };
@@ -137,6 +139,13 @@ export type Settings = {
   delegates: { name: string; description: string; instructions: string; tools: string[] | null }[];
   all_tools: string[];
   provider: Record<string, any>;
+  models: {
+    providers: ProviderRow[];
+    gabe: string;
+    tiers: Record<string, string>;
+    pricing: Record<string, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+    error?: string;
+  };
   integrations: { name: string; settings: Record<string, any>; status?: EmailStatus & CalendarStatus; servers?: McpServer[] }[];
   playbooks: { name: string; text: string }[];
   usage: { date: string; input: number; output: number; cached: number; steps: number }[];
