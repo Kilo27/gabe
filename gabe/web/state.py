@@ -84,13 +84,13 @@ def friendly_error(e: BaseException) -> str:
     if name == "HTTPStatusError" and status in (401, 403):  # an OpenAI-compatible provider
         host = getattr(getattr(e, "request", None), "url", None)
         return (f"Gabe couldn't sign in to {getattr(host, 'host', None) or 'an AI provider'}. Its API key is "
-                "missing or wrong: check it in Settings → AI models.")
+                "missing or wrong: check it in Settings → Advanced.")
     if name == "HTTPStatusError" and status == 429:
         return "An AI provider Gabe uses is busy right now (rate limit). Wait a minute and try again."
     if name == "RateLimitError":
         return "Gabe's AI model is busy right now (rate limit). Wait a minute and try again."
     if "invalid_grant" in text or "Token has been expired" in text:
-        return "The Google sign-in has expired. Sign in with Google again in Settings (Email or Calendar), then try again."
+        return "The Google sign-in has expired. Sign in with Google again in Settings → Connections, then try again."
     return f"Something went wrong: {text or name}"
 
 
@@ -715,8 +715,10 @@ class WebState:
         it was skipped because its last run hasn't finished."""
         cfg = self.config()
         sid = s.get("session_id")
-        if not sid or self.sessions.get(sid) is None:
-            sid = self.sessions.create(title=s["name"])["id"]
+        member = s.get("member") or None
+        existing = self.sessions.get(sid) if sid else None
+        if existing is None or existing.get("agent") != member:
+            sid = self.sessions.create(title=s["name"], agent=member)["id"]
             self.sessions._store(sid).update(lambda d: d.update(schedule_id=s["id"]))
         try:
             self.sessions.forget(sid)  # every run starts fresh

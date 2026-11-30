@@ -19,7 +19,7 @@ company:
 # Model backend. `provider:` is the main one; `providers:` adds others by name, and
 # Gabe's model and each tier can then be "<provider>:<model>" on any of them (a bare id is on
 # the main provider). Pick per tier whatever does that work best for the money, whoever serves it.
-# Settings → AI models edits all of this; keys go in the keychain, never in this file.
+# Settings → Advanced edits all of this; keys go in the keychain, never in this file.
 provider:
   kind: anthropic
   model: claude-opus-5-5
@@ -50,7 +50,7 @@ provider:
 data_dir: ../data
 
 # List prices in $ per million tokens, used by `gabe usage` to estimate cost and shown next to
-# each model in Settings → AI models. Keys are model names as the provider reports them, or
+# each model in Settings → Advanced. Keys are model names as the provider reports them, or
 # "<provider>:<model>" when one provider charges differently for the same model. cache_read /
 # cache_write fall back to the input price when left out. Check providers' pages before budgeting.
 pricing:                       # as of 2026-11-24
@@ -71,7 +71,7 @@ integrations:
     settings:
       backend: gmail       # gmail | outbox (outbox writes to data/email/outbox, sends nothing)
       credentials_file: gmail_client_secret.json   # OAuth client from Google Cloud; see docs/GMAIL_SETUP.md
-  # Calendar: Google Calendar (Settings → Calendar → Sign in with Google, or `gabe auth calendar`),
+  # Calendar: Google Calendar (Settings → Connections → Calendar → Sign in with Google, or `gabe auth calendar`),
   # or `backend: local` for a practice calendar where nobody is invited. Booking, moving or
   # cancelling a meeting reaches guests, so it asks first by default.
   - name: calendar
@@ -88,7 +88,7 @@ integrations:
   #              base_url: https://api.z.ai/api/anthropic, auth_token: "${ZAI_API_KEY}",
   #              use_claude_login: false}
   # FAQ bot: answers customers' questions in Slack from FAQ documents you upload
-  # (Settings → FAQ bot, or drop .txt/.md/.docx/.csv/.json files in faq/). See docs/FAQ_BOT.md.
+  # (Agents → FAQ bot, or drop .txt/.md/.docx/.csv/.json files in faq/). See docs/FAQ_BOT.md.
   # Each answer is the `reply_on_slack` action: "ask" (the default for outside actions) queues
   # it in Approvals; set policy.tools.reply_on_slack: allow to post straight away.
   # - name: faq

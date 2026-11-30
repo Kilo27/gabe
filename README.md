@@ -80,9 +80,9 @@ live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
   checkout being deleted. `INSTALL=0` skips that; `INSTALL_DIR=~/Applications` installs there.
 - Settings and data live in `~/Library/Application Support/Gabe/` (`config/`, `data/`); the
   first launch copies a starter config there. `GABE_HOME` overrides the location.
-- The Anthropic API key is entered in Settings → AI model and kept in the macOS Keychain.
-- Gmail: Settings → Email → Choose file… (the Google OAuth client JSON), then Connect Gmail.
-- Google Calendar: Settings → Calendar → Sign in with Google. Today shows the day's meetings.
+- The Anthropic API key is entered in Settings → Advanced and kept in the macOS Keychain.
+- Gmail: Settings → Connections → Email → Sign in with Google.
+- Google Calendar: Settings → Connections → Calendar → Sign in with Google. Today shows the day's meetings.
 - The daily brief is written on schedule while the app is open. If it was missed (the app
   was closed or crashed at brief time), it's written when the app next starts.
 - Work cut off by a restart or crash is picked up again on start. Gabe gets the original
@@ -95,7 +95,13 @@ live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
   overdue tasks") and it sets one up. Each run happens in its own conversation with a fresh
   memory, under the same approvals as anything else, and stays quiet when there's nothing to
   report. They run while the app is open (a missed run happens once on the next start) and are
-  listed on the Tasks screen, where you can run, pause or delete them.
+  listed on the Tasks screen, where you can run, pause or delete them. A job can belong to a
+  bot as a standing duty ("have Inbox triage sort my email every hour"): that bot runs it on
+  its own, under its own freedom level.
+- Your Slack: Settings → Connections → Slack. Gabe reads your DMs, group DMs and the channels you pick,
+  turns what people ask of you (and what you promise) into tasks with a link back, and adds a
+  Slack section to the daily brief. Bots can read Slack and, with your OK, reply as you. See
+  [docs/SLACK.md](docs/SLACK.md).
 - When Gabe or a bot asks you something (`ask_user`) or needs an approval, you get a macOS
   notification (click it to answer), a Dock badge with the count, and a banner in the app.
   The run waits for your answer. The first time, macOS asks to allow Gabe's notifications.
@@ -109,7 +115,7 @@ live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
 ### Updates
 
 Each copy of Gabe keeps itself up to date from this repository's `main` branch (Settings →
-Updates, or `gabe update` in a checkout). It checks every hour and, by default, installs as soon
+Advanced, or `gabe update` in a checkout). It checks every hour and, by default, installs as soon
 as nothing is running; "Ask first" waits for **Update now**.
 
 - **Mac:** downloads `Gabe-mac.zip` from the `mac-latest` release, swaps it in where the app is
@@ -119,7 +125,7 @@ as nothing is running; "Ask first" waits for **Update now**.
 - **Checkout:** `git pull --ff-only` and `pip install -e .`; restart Gabe yourself.
 - **Windows** needs a GitHub token (GitHub only serves workflow files to signed-in users): a
   fine-grained token with **Contents: read** and **Actions: read**, pasted into Settings →
-  Updates (kept in the keychain). `GITHUB_TOKEN`/`GH_TOKEN` or a `gh auth login` also work.
+  Advanced (kept in the keychain). `GITHUB_TOKEN`/`GH_TOKEN` or a `gh auth login` also work.
 - Builds record their commit in `gabe/_build.py`; that's what's compared with GitHub. A build
   that's ahead of `main` (a feature branch) isn't replaced. `updates:` in `gabe.yaml` sets
   `repo`, `branch`, `auto` and `check_every_hours`. The install log is
@@ -144,7 +150,7 @@ repo's `config/gabe.yaml`. Settings edits that file in place and keeps the origi
 | Integrations | `integrations:` | Which systems Gabe can touch; custom ones load by module path |
 | Policy | `policy:` | What runs unattended, what needs a human, what's blocked |
 | Team | `team_file:` (`config/team.yaml`) | A hierarchy of assistants under Gabe, each with a job, skills and freedom level. Edited on the Agents screen |
-| Models | `provider:`, `providers:` | Several providers at once (Anthropic, any OpenAI-compatible API, a local GLM server). Gabe's model and each tier (haiku / sonnet / opus) can be on any of them, so each kind of work goes to the model that suits it. Settings → AI models |
+| Models | `provider:`, `providers:` | Several providers at once (Anthropic, any OpenAI-compatible API, a local GLM server). Gabe's model and each tier (haiku / sonnet / opus) can be on any of them, so each kind of work goes to the model that suits it. Settings → Advanced |
 
 ### Writing an integration
 
@@ -242,7 +248,7 @@ and your own integrations as Python files in `integrations/` (listed by name und
 request, so edits apply at once. Gabe writes a `CLAUDE.md` there explaining the format to
 Claude Code (your own notes go in `CLAUDE.local.md`).
 
-- **Settings → Customize → Open in Claude Code** opens Terminal running `claude` in that
+- **Settings → Advanced → Open in Claude Code** opens Terminal running `claude` in that
   folder. Ask for what you want ("connect our Linear", "add a bot that chases invoices").
 - **Ask Gabe**: with the `claude_code` integration, Gabe has a `change_gabe` action that
   hands the request to Claude Code. Every request needs a person's OK. Claude Code runs

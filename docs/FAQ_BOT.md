@@ -6,7 +6,7 @@ guessing. What it can't answer goes to your team.
 
 ## Set it up
 
-1. **Turn it on**: Settings → FAQ bot → Turn on.
+1. **Turn it on**: Agents → FAQ bot → Turn on.
 2. **Upload your FAQ**: one or more documents. Readable formats:
 
    | Format | Layout |
@@ -25,7 +25,7 @@ guessing. What it can't answer goes to your team.
    - *Basic Information → App-Level Tokens*: generate one with the `connections:write` scope.
      That's the **app token** (`xapp-…`).
    - *Install App*: install to the workspace. That gives the **bot token** (`xoxb-…`).
-4. Paste both tokens into Settings → FAQ bot → Slack and switch the bot **On**. The status
+4. Paste both tokens into Agents → FAQ bot → Slack and switch the bot **On**. The status
    shows **Connected** with your workspace name. Tokens are kept in the keychain, never in
    `gabe.yaml`.
 5. **Invite the bot** to the channels customers ask in (`/invite @Gabe`). Customers can also
