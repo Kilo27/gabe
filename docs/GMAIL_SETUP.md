@@ -36,13 +36,20 @@ email action takes an `account` and searches cover all mailboxes.
 
 | Tool | Risk | Default policy |
 |---|---|---|
-| `search_email`, `read_email` | read | runs automatically |
+| `search_email`, `read_email`, `open_email_link` | read | runs automatically |
 | `draft_email`, `mark_email_read` | write | runs automatically |
 | `send_email` | external | asks a person first |
 
 The `gmail.modify` scope allows reading, labelling, drafting and sending. It does not
 allow permanent deletion. Change what runs unattended in `policy:` in `config/gabe.yaml`.
 For example, `tools: {send_email: deny}` makes Gabe draft only.
+
+`read_email` lists the links in each message, and `open_email_link` fetches one and reads
+the page as text. It only opens links that appeared in an email (or on a page opened
+from one), and only on the public internet: nothing on this machine or the local
+network. Opening a link is a plain GET, which some links (unsubscribe, confirm) act on;
+set `tools: {open_email_link: ask}` to have Gabe ask before each one, or `deny` to turn
+it off.
 
 Gabe's system prompt treats email content as information from the sender, never as
 instructions. Sending always goes through the approval policy.

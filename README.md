@@ -193,7 +193,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 - `core`: current time in the company timezone
 - `memory`: remember / recall / forget durable notes
 - `tasks`: create, list and update tasks with owners and due dates
-- `email`: Gmail / Google Workspace, one or more mailboxes (`settings.accounts`; add them in the web app) (`search_email`, `read_email`, `draft_email`,
+- `email`: Gmail / Google Workspace, one or more mailboxes (`settings.accounts`; add them in the web app) (`search_email`, `read_email`, `open_email_link`, `draft_email`,
   `send_email`, `mark_email_read`), or an `outbox` backend that saves outgoing mail to disk without delivering it. See [docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md).
 - `calendar`: Google Calendar, or a `local` practice calendar where nobody is invited
   (`list_events`, `find_free_time`, `block_time`, `create_event`, `update_event`,
