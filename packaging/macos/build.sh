@@ -39,6 +39,21 @@ else  # the committed render of packaging/icon.svg
   mkdir -p packaging/build/icons && cp packaging/macos/Gabe.icns packaging/build/icons/Gabe.icns
 fi
 
+# macOS 26 layered icon (Default, Dark, Clear, Tinted) from packaging/macos/Gabe.icon, compiled into
+# Assets.car for Gabe.spec. Needs Xcode 26+; without it the app ships Gabe.icns alone.
+CAR="$ROOT/packaging/build/icons/car"
+rm -rf "$CAR"
+if [ "$(xcrun actool --version 2>/dev/null | sed -n '/short-bundle-version/{n;s/[^0-9]*\([0-9]*\).*/\1/p;}')" -ge 26 ] 2>/dev/null; then
+  echo "→ layered icon"
+  mkdir -p "$CAR"
+  xcrun actool "$ROOT/packaging/macos/Gabe.icon" --compile "$CAR" --platform macosx --target-device mac \
+    --minimum-deployment-target 12.0 --app-icon Gabe --output-partial-info-plist "$CAR/partial.plist" \
+    --errors --warnings --output-format human-readable-text >"$CAR/actool.log" || { cat "$CAR/actool.log" >&2; exit 1; }
+  [ -f "$CAR/Assets.car" ] || { cat "$CAR/actool.log" >&2; echo "error: actool wrote no Assets.car" >&2; exit 1; }
+else
+  echo "warning: Xcode 26+ not found; shipping Gabe.icns without the layered macOS 26 icon." >&2
+fi
+
 echo "→ app bundle"
 "$PY" -m PyInstaller --noconfirm --clean --log-level WARN \
   --distpath "$OUT" --workpath "$ROOT/packaging/build/pyinstaller" packaging/macos/Gabe.spec
