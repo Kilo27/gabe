@@ -26,7 +26,7 @@ from pathlib import Path
 
 APP_NAME = "Gabe"
 KEYRING_SERVICE = "Gabe"
-API_KEY_NAMES = ("ANTHROPIC_API_KEY",)
+API_KEY_NAMES = ("ANTHROPIC_API_KEY", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
 
 log = logging.getLogger("gabe.desktop")
 
@@ -169,10 +169,21 @@ def describe_request(rec: dict) -> tuple[str, str]:
     if tool in ("send_email", "draft_email"):
         to = ", ".join(args.get("to") or [])
         body = f"Send an email to {to}: {args.get('subject', '')}"
+    elif tool in ("create_event", "update_event"):
+        guests = ", ".join(args.get("attendees") or [])
+        what = "Book" if tool == "create_event" else "Change"
+        body = f"{what} {args.get('title') or 'a meeting'}{' ' + args['start'] if args.get('start') else ''}" \
+            + (f" with {guests}" if guests else "")
+    elif tool == "cancel_event":
+        body = "Cancel a meeting"
+    elif tool == "respond_to_invite":
+        body = f"Answer an invitation: {args.get('response', '')}"
     elif tool == "add_team_member":
         body = f"Add {args.get('name', 'a new bot')} to the team"
     elif tool == "change_gabe":
         body = f"Change Gabe's setup: {args.get('request', '')}"
+    elif tool == "reply_on_slack":
+        body = f"Answer in {args.get('channel', 'Slack')}: {args.get('question', '')}"
     else:
         body = tool.replace("_", " ").capitalize()
     return f"{who} needs your OK", body
@@ -414,6 +425,7 @@ def main() -> int:
         width=1320, height=860, min_size=(960, 640), background_color="#1e1f22",
     )
     api.window = window
+    app.state.updater.quit_app = window.destroy  # the installer replaces Gabe once it's closed
     notifier = Notifier(lambda: window)
     stop = threading.Event()
     threading.Thread(target=watch_requests, args=(app.state.gabe, notifier, stop), daemon=True,
