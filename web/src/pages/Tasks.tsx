@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, CheckSquare, Columns3, List, Pause, Play, Plus, Repeat, Search, Send, Trash2, Zap } from "lucide-react";
+import { Bot, Check, CheckSquare, Columns3, List, Pause, Play, Plus, Repeat, RotateCcw, Search, Send, Trash2, Zap } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type AgentsData, type Schedule, type Task, type TaskStatus } from "../api";
@@ -23,6 +23,41 @@ function StatusSelect({ t, onChange }: { t: Task; onChange: (s: TaskStatus) => v
       {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
     </select>
   );
+}
+
+function TaskCheck({ t, onToggle }: { t: Task; onToggle: (t: Task) => void }) {
+  const done = t.status === "done";
+  return (
+    <button type="button" role="checkbox" aria-checked={done} className="task-check" data-area="tasks"
+      aria-label={done ? `Reopen ${t.title}` : `Mark ${t.title} done`} title={done ? "Reopen" : "Mark done"}
+      onClick={(e) => { e.stopPropagation(); onToggle(t); }} onKeyDown={(e) => e.stopPropagation()}>
+      <Check size={13} strokeWidth={3} />
+    </button>
+  );
+}
+
+type TasksData = { today: string; tasks: Task[] };
+
+/** Change a task's status optimistically; marking one done offers Undo. */
+function useTaskStatus() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const update = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: TaskStatus }) => api.patch<Task>(`/api/tasks/${id}`, { status }),
+    onMutate: ({ id, status }) => {
+      qc.setQueryData<TasksData>(["tasks"], (d) => d && { ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, status } : t)) });
+    },
+    onSettled: () => { qc.invalidateQueries({ queryKey: ["tasks"] }); qc.invalidateQueries({ queryKey: ["overdue"] }); qc.invalidateQueries({ queryKey: ["overview"] }); },
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const { mutate } = update;
+  const setStatus = useCallback((id: string, status: TaskStatus) => mutate({ id, status }), [mutate]);
+  const toggleDone = useCallback((t: Task) => {
+    if (t.status === "done") return setStatus(t.id, "open");
+    setStatus(t.id, "done");
+    toast("Marked done", "tasks", { label: "Undo", onClick: () => setStatus(t.id, t.status) });
+  }, [setStatus, toast]);
+  return { setStatus, toggleDone };
 }
 
 function DueLabel({ t, today }: { t: Task; today: string }) {
@@ -82,24 +117,36 @@ function TaskSheet({ task, owners, projects, onClose }: { task: Partial<Task> | 
   const isNew = !task?.id;
   const [f, setF] = useState<Partial<Task>>({ status: "open", ...task });
   const set = (k: keyof Task, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const { setStatus } = useTaskStatus();
   const save = useMutation({
-    mutationFn: () => (isNew ? api.post<Task>("/api/tasks", f) : api.patch<Task>(`/api/tasks/${task!.id}`, f)),
-    onSuccess: () => {
+    mutationFn: (over: Partial<Task> = {}) => {
+      const body = { ...f, ...over };
+      return isNew ? api.post<Task>("/api/tasks", body) : api.patch<Task>(`/api/tasks/${task!.id}`, body);
+    },
+    onSuccess: (saved, over) => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["overdue"] });
       qc.invalidateQueries({ queryKey: ["overview"] });
-      toast(isNew ? "Task added" : "Saved", "tasks");
+      const was = task?.status ?? "open";
+      if (over?.status === "done") toast("Marked done", "tasks", { label: "Undo", onClick: () => setStatus(saved.id, was) });
+      else toast(isNew ? "Task added" : over?.status ? "Reopened" : "Saved", "tasks");
       onClose();
     },
     onError: (e: Error) => toast(e.message, "danger"),
   });
+  const done = task?.status === "done";
   return (
     <Sheet title={isNew ? "New task" : "Task"} area="tasks" onClose={onClose} footer={
       <>
+        {!isNew && (done
+          ? <button className="btn" onClick={() => save.mutate({ status: "open" })} disabled={save.isPending}><RotateCcw size={15} /> Reopen</button>
+          : <button className="btn btn-go" onClick={() => save.mutate({ status: "done" })} disabled={save.isPending}><Check size={15} /> Mark done</button>)}
+        <span className="grow" />
         <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>{isNew ? "Add task" : "Save"}</button>
+        <button className="btn btn-primary" onClick={() => save.mutate({})} disabled={save.isPending}>{isNew ? "Add task" : "Save"}</button>
       </>
     }>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); save.mutate({}); }}>
         <Field label="Task">
           <input className="input" value={f.title ?? ""} onChange={(e) => set("title", e.target.value)} required />
         </Field>
@@ -185,8 +232,6 @@ function Recurring() {
 }
 
 export default function Tasks() {
-  const qc = useQueryClient();
-  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("gabe-task-view") as "board") || "list");
   const [editing, setEditing] = useState<Partial<Task> | null>(null);
@@ -200,21 +245,13 @@ export default function Tasks() {
     setParams(p, { replace: true });
   };
 
-  const { data, isLoading } = useQuery({ queryKey: ["tasks"], queryFn: () => api.get<{ today: string; tasks: Task[] }>("/api/tasks"), refetchInterval: 10000 });
+  const { data, isLoading } = useQuery({ queryKey: ["tasks"], queryFn: () => api.get<TasksData>("/api/tasks"), refetchInterval: 10000 });
   const today = data?.today ?? new Date().toISOString().slice(0, 10);
   const all = data?.tasks ?? [];
   const owners = useMemo(() => [...new Set(all.map((t) => t.owner).filter(Boolean))].sort(), [all]);
   const projects = useMemo(() => [...new Set(all.map((t) => t.project).filter(Boolean))].sort(), [all]);
 
-  const update = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: TaskStatus }) => api.patch<Task>(`/api/tasks/${id}`, { status }),
-    onMutate: ({ id, status }) => {
-      qc.setQueryData<{ today: string; tasks: Task[] }>(["tasks"], (d) => d && { ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, status } : t)) });
-    },
-    onSettled: () => { qc.invalidateQueries({ queryKey: ["tasks"] }); qc.invalidateQueries({ queryKey: ["overdue"] }); qc.invalidateQueries({ queryKey: ["overview"] }); },
-    onError: (e: Error) => toast(e.message, "danger"),
-  });
-  const setStatus = useCallback((id: string, status: TaskStatus) => update.mutate({ id, status }), [update]);
+  const { setStatus, toggleDone } = useTaskStatus();
 
   const filtered = all.filter((t) => {
     if (view === "list") {
@@ -286,8 +323,13 @@ export default function Tasks() {
                 {filtered.map((t) => (
                   <tr key={t.id} onClick={() => setEditing(t)} data-done={t.status === "done" || t.status === "cancelled"}>
                     <td>
-                      <button className="link-btn" onClick={(e) => { e.stopPropagation(); setEditing(t); }}>{t.title}</button>
-                      {t.project && <div className="faint">{t.project}</div>}
+                      <div className="task-title">
+                        <TaskCheck t={t} onToggle={toggleDone} />
+                        <div>
+                          <button className="link-btn" onClick={(e) => { e.stopPropagation(); setEditing(t); }}>{t.title}</button>
+                          {t.project && <div className="faint">{t.project}</div>}
+                        </div>
+                      </div>
                     </td>
                     <td>
                       {t.owner}
@@ -313,7 +355,10 @@ export default function Tasks() {
                 <div className="stack gap-8">
                   {items.map((t) => (
                     <article key={t.id} className="board-card" onClick={() => setEditing(t)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setEditing(t)}>
-                      <strong>{t.title}</strong>
+                      <div className="task-title">
+                        <TaskCheck t={t} onToggle={toggleDone} />
+                        <strong>{t.title}</strong>
+                      </div>
                       <div className="row gap-8">
                         <span className="faint grow">{t.owner}</span>
                         <DueLabel t={t} today={today} />

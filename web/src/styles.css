@@ -371,6 +371,11 @@ code { font-family: var(--mono); font-size: 0.88em; }
   animation: toast-in 260ms var(--ease);
 }
 .toast .dot { background: var(--hue, var(--tasks)); }
+.toast-action {
+  margin-left: 6px; padding: 2px 4px; border: 0; background: none; cursor: pointer;
+  color: var(--bg); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+}
+.toast-action:hover { color: var(--hue); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
 
 /* ---- Markdown (briefs, chat) -------------------------------------------------- */
@@ -551,6 +556,14 @@ code { font-family: var(--mono); font-size: 0.88em; }
 .table-wrap .table tbody tr { cursor: pointer; transition: background 120ms; }
 .table-wrap .table tbody tr:hover { background: color-mix(in oklab, var(--hue, var(--sunken)) 8%, transparent); }
 .table tr[data-done="true"] .link-btn { color: var(--ink-3); text-decoration: line-through; }
+.task-title { display: flex; gap: 10px; align-items: flex-start; }
+.task-check {
+  flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; padding: 0;
+  border: 1.5px solid var(--line-strong); border-radius: 50%; background: var(--raised); color: transparent; cursor: pointer;
+  transition: background 120ms, border-color 120ms, color 120ms;
+}
+.task-check:hover { border-color: var(--hue); color: var(--hue-ink); }
+.task-check[aria-checked="true"] { background: var(--hue); border-color: var(--hue); color: var(--on-fill); }
 .link-btn { border: 0; background: none; padding: 0; cursor: pointer; font-weight: 500; text-align: left; color: var(--ink); }
 .link-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
 .status-select {
