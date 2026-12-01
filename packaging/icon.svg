@@ -1,14 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    THESIS: Gabe sits in the Dock as a calm, well-made assistant: the category's own form (tile, lowercase g, spark), drawn to the standard of the apps beside it rather than a novelty.
+    OWN-WORLD: white tile (#ffffff to #eef0f5) with a hairline edge; one violet-to-blue gradient (#7a5cff to #2f97ff) carried by a geometric single-storey g (stroke 100 on the 1024 grid) and a four-point spark; wordmark in Manrope 800.
+    STORY: an admin sees a familiar, trustworthy assistant icon, recognises it among AI and work tools, and opens it.
+    FIRST VIEWPORT: Dock icon at 1024 on the macOS grid (824 tile, rx 186); 16 and 32 px use icon-small.svg, the g alone, larger and heavier.
+    FORM: category standard (canon), white-tile treatment, chosen over gradient and graphite; seed e41f2766.
+    FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.
+  -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2b2c30"/>
-      <stop offset="1" stop-color="#17181a"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef0f5"/>
     </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="300" y1="230" x2="800" y2="810">
+      <stop offset="0" stop-color="#7a5cff"/>
+      <stop offset="1" stop-color="#2f97ff"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1e243c" flood-opacity=".22"/>
+    </filter>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#232427"/>
-  <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
-  <rect x="236" y="236" width="252" height="252" rx="64" fill="#ffc81a"/>
-  <rect x="536" y="236" width="252" height="252" rx="64" fill="#ff4fa3"/>
-  <rect x="236" y="536" width="252" height="252" rx="64" fill="#2fd36b"/>
-  <rect x="536" y="536" width="252" height="252" rx="64" fill="#4d8dff"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)" filter="url(#shadow)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" stroke="#000" stroke-opacity=".08"/>
+  <g transform="translate(-34 8)">
+    <g fill="none" stroke="url(#ink)" stroke-width="100">
+      <circle cx="480" cy="420" r="130"/>
+      <path d="M610 240V630A130 130 0 0 1 367.42 695"/>
+    </g>
+    <path fill="url(#ink)" d="M736 228C742.84 276.64 763.36 297.16 812 304 763.36 310.84 742.84 331.36 736 380 729.16 331.36 708.64 310.84 660 304 708.64 297.16 729.16 276.64 736 228Z"/>
+  </g>
 </svg>

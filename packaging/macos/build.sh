@@ -33,7 +33,7 @@ echo "→ front end"
 (cd web && npm ci --silent && npm run build --silent)
 
 echo "→ icon"
-if command -v magick >/dev/null 2>&1; then
+if command -v rsvg-convert >/dev/null 2>&1 || command -v magick >/dev/null 2>&1; then
   packaging/make_icons.sh >/dev/null
 else  # the committed render of packaging/icon.svg
   mkdir -p packaging/build/icons && cp packaging/macos/Gabe.icns packaging/build/icons/Gabe.icns

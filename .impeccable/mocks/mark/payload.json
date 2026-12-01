@@ -1,0 +1,41 @@
+{
+  "title": "Gabe’s mark: three versions",
+  "question": "Same g and spark, three tiles. Approve one, or steer a combination.",
+  "options": [
+    {
+      "id": "c1",
+      "label": "Gradient tile",
+      "lineage": "The direction you picked",
+      "thesis": "Colour on the tile, white letter.",
+      "palette": ["#7a5cff", "#3fa3ff", "#ffffff", "#1b2533"],
+      "materials": ["violet-to-blue tile", "white g and spark"],
+      "viewport": "Dock icon: a bright gradient tile with a white g and spark.",
+      "risk": "The most common AI-assistant look; blends with the crowd.",
+      "comp": ".impeccable/mocks/mark/c1.webp"
+    },
+    {
+      "id": "c2",
+      "label": "Graphite tile",
+      "lineage": "Dark work-tool icons",
+      "thesis": "Dark tile, the colour moves into the letter.",
+      "palette": ["#262830", "#a18aff", "#55b4ff", "#f2f3f6"],
+      "materials": ["graphite tile", "gradient g and spark"],
+      "viewport": "Dock icon: a graphite tile with a violet-to-blue g and spark.",
+      "risk": "Dark tiles can sink into a dark Dock.",
+      "comp": ".impeccable/mocks/mark/c2.webp"
+    },
+    {
+      "id": "c3",
+      "label": "White tile",
+      "lineage": "Light assistant icons",
+      "thesis": "White tile, the colour moves into the letter.",
+      "palette": ["#ffffff", "#7a5cff", "#2f97ff", "#1b2533"],
+      "materials": ["white tile", "gradient g and spark"],
+      "viewport": "Dock icon: a white tile with a violet-to-blue g and spark.",
+      "risk": "White tiles fade against light backgrounds.",
+      "comp": ".impeccable/mocks/mark/c3.webp"
+    }
+  ],
+  "buildPath": { "value": "comp" },
+  "steer": true
+}
