@@ -11,8 +11,11 @@ It uses that for three things:
   (`read_slack_thread`) and send a message as you (`send_slack_message`). Sending always asks
   you first unless you set a rule for that exact action.
 
+You can also **talk to Gabe in Slack**: DM it or @mention it and it does the work, as it would
+in the app (see below).
+
 This is separate from the [FAQ bot](FAQ_BOT.md), which answers customers as a bot. One Slack
-app can do both.
+app does all of it.
 
 ## Set it up
 
@@ -26,6 +29,30 @@ app can do both.
 The status shows **Watching** with your name once it has read Slack. **Check now** reads it
 straight away; otherwise it checks every 15 minutes while the app is open.
 
+## Talk to Gabe in Slack
+
+DM Gabe, or @mention it in a channel it's in, and it takes the request as it would in the app:
+same tools, same team, same approval rules. The answer comes back where you asked (in a thread,
+in channels). A DM is one ongoing conversation; each channel thread is its own. Every one also
+shows in the app's conversation list, titled *Slack · …*, with what Gabe did.
+
+1. Do steps 1 to 3 above (the manifest includes the bot).
+2. In the Slack app: *Basic Information → App-Level Tokens*, generate one with the
+   `connections:write` scope (the **app token**, `xapp-…`). *Install App* gives the **bot token**
+   (`xoxb-…`). Paste both under Settings → Connections → Slack → **Gabe in Slack**. They're the
+   same tokens as the FAQ bot's.
+3. Turn **Talk to Gabe** on and list the **people** who may use it, by Slack member ID (a person's
+   profile → ⋯ → *Copy member ID*). The owner of the user token is always included.
+4. Invite Gabe to any channel you want to @mention it in (`/invite @Gabe`).
+
+- Gabe acts with your connections (your email, calendar, Slack), so only the people listed are
+  heard. Anyone else gets a short no, or goes to the FAQ bot if that's on.
+- Actions that need an OK, and questions Gabe asks, wait in the app as usual; Slack gets
+  *Waiting for an OK in the Gabe app.* A message sent while Gabe is still working is taken next.
+- It runs while the Gabe app is open (`gabe slack` on its own runs only the FAQ bot).
+- Gabe reacts 👀 when it picks a message up (needs `reactions:write`: reinstall an app made from
+  an older manifest).
+
 ## Settings
 
 ```yaml
@@ -38,6 +65,10 @@ integrations:
       note_tasks: true
       task_owner: ""             # empty: your Slack name
       model: haiku               # reads the messages for tasks
+      chat:                      # talking to Gabe in Slack
+        enabled: true
+        people: [U0123ABCD]      # Slack member IDs; the user token's owner is always included
+        channels: []             # empty: any channel Gabe is in (when @mentioned)
       # user_token: "${ACME_SLACK_USER_TOKEN}"   # instead of SLACK_USER_TOKEN / the keychain
 policy:
   tools:

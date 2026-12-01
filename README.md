@@ -100,7 +100,8 @@ live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
   its own, under its own freedom level.
 - Your Slack: Settings → Connections → Slack. Gabe reads your DMs, group DMs and the channels you pick,
   turns what people ask of you (and what you promise) into tasks with a link back, and adds a
-  Slack section to the daily brief. Bots can read Slack and, with your OK, reply as you. See
+  Slack section to the daily brief. Bots can read Slack and, with your OK, reply as you. The
+  people you list can also DM or @mention Gabe in Slack and get the answer there. See
   [docs/SLACK.md](docs/SLACK.md).
 - When Gabe or a bot asks you something (`ask_user`) or needs an approval, you get a macOS
   notification (click it to answer), a Dock badge with the count, and a banner in the app.

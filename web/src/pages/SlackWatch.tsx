@@ -110,6 +110,71 @@ function Watch({ d }: { d: SlackWatch }) {
   );
 }
 
+function BotStatus({ d }: { d: SlackWatch }) {
+  const st = d.bot.status;
+  if (!d.bot.bot_token_set || !d.bot.app_token_set) return <Chip hue="approvals">Needs tokens</Chip>;
+  if (st.state === "error") return <Notice hue="danger" icon={AlertTriangle}>{st.error}</Notice>;
+  if (st.state === "connected") return <div className="row gap-8"><Chip hue="tasks" dot>Connected</Chip><span className="faint">{st.workspace}</span></div>;
+  if (st.state === "off") return <Chip hue="neutral">Off</Chip>;
+  return <Chip hue="neutral">Connecting</Chip>;
+}
+
+function Chat({ d }: { d: SlackWatch }) {
+  const [form, setForm] = useState({ enabled: d.chat.enabled, people: d.chat.people.join(", "), channels: d.chat.channels.join(", ") });
+  const [bot, setBot] = useState("");
+  const [app, setApp] = useState("");
+  const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
+  const split = (v: string) => v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+  const save = useSlack((body: unknown) => api.put<SlackWatch>("/api/slack/chat", body), "Saved");
+  const tokens = useSlack((body: Record<string, string>) => api.put<SlackWatch>("/api/slack/bot-tokens", body), "Tokens saved");
+  const tokenRow = (label: string, isSet: boolean, value: string, setValue: (v: string) => void, key: string, prefix: string) => (
+    <Field label={label}>
+      <div className="row nowrap">
+        <input className="input grow" type="password" autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)}
+          placeholder={isSet ? "Saved · replace" : `${prefix}…`} aria-label={label} />
+        {isSet && !value && <button className="btn btn-sm" type="button" onClick={() => confirm(`Remove the ${label.toLowerCase()}?`) && tokens.mutate({ [key]: "" })}>Remove</button>}
+      </div>
+    </Field>
+  );
+  return (
+    <>
+      {d.chat.enabled && <BotStatus d={d} />}
+      <form className="stack" onSubmit={(e) => {
+        e.preventDefault();
+        const body: Record<string, string> = {};
+        if (bot.trim()) body.bot_token = bot.trim();
+        if (app.trim()) body.app_token = app.trim();
+        if (Object.keys(body).length) tokens.mutate(body, { onSuccess: () => { setBot(""); setApp(""); } });
+      }}>
+        <div className="form-grid">
+          {tokenRow("Bot token", d.bot.bot_token_set, bot, setBot, "bot_token", "xoxb-")}
+          {tokenRow("App token", d.bot.app_token_set, app, setApp, "app_token", "xapp-")}
+        </div>
+        {(bot.trim() || app.trim()) && <div><button className="btn btn-primary" disabled={tokens.isPending}>Save tokens</button></div>}
+      </form>
+      <div className="form-grid">
+        <Field label="Talk to Gabe">
+          <Segmented label="Talk to Gabe" value={form.enabled ? "on" : "off"} onChange={(v) => set({ enabled: v === "on" })}
+            options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+        </Field>
+        <Field label="People (member IDs)">
+          <input className="input" value={form.people} onChange={(e) => set({ people: e.target.value })}
+            placeholder={d.owner ? `${d.owner} (you) and…` : "U0123ABCD"} />
+        </Field>
+        <Field label="Channels">
+          <input className="input" value={form.channels} onChange={(e) => set({ channels: e.target.value })} placeholder="Any Gabe is in" />
+        </Field>
+      </div>
+      <div className="row">
+        <button className="btn btn-primary" disabled={save.isPending}
+          onClick={() => save.mutate({ enabled: form.enabled, people: split(form.people), channels: split(form.channels) })}>
+          {save.isPending && <Loader2 size={15} className="spin" />} Save
+        </button>
+      </div>
+    </>
+  );
+}
+
 export default function SlackWatchPage() {
   const { data: d, isLoading } = useQuery({ queryKey: ["slack"], queryFn: () => api.get<SlackWatch>("/api/slack"), refetchInterval: 20000 });
   const enable = useSlack(() => api.post<SlackWatch>("/api/slack/enable"));
@@ -132,6 +197,10 @@ export default function SlackWatchPage() {
           <Status d={d} />
           <Token d={d} />
         </div>
+      </section>
+      <section className="panel" data-area="settings">
+        <div className="panel-head"><span className="swatch" /><h2>Gabe in Slack</h2></div>
+        <div className="panel-pad stack"><Chat d={d} /></div>
       </section>
       <section className="panel" data-area="settings">
         <div className="panel-head"><span className="swatch" /><h2>What to watch</h2></div>

@@ -550,6 +550,11 @@ class SlackWatchService:
     def status(self) -> dict[str, Any]:
         return dict(self._state)
 
+    def owner_id(self) -> str:
+        """The Slack member id of the user token's owner, once it has been read ("" before)."""
+        r = self._reader
+        return r.user_id if r is not None else str(self._state.get("user_id") or "")
+
     def reader(self, token: str) -> SlackReader:
         if self._reader is None or token != self._token:
             self._reader, self._token = self.reader_factory(token), token
@@ -587,7 +592,8 @@ class SlackWatchService:
                 self._state = {**self._state, "state": "error", "error": friendly}
                 log.warning("Slack watch failed: %s", msg)
                 return None
-            self._state = {"state": "watching", "user": reader.my_name(), "workspace": reader.workspace,
+            self._state = {"state": "watching", "user": reader.my_name(), "user_id": reader.user_id,
+                           "workspace": reader.workspace,
                            "last_scan": utc_now().isoformat(timespec="seconds"),
                            "conversations": result["conversations"], "missing": result["missing"],
                            "new_messages": result["new_messages"], "tasks_noted": len(result["tasks"]),

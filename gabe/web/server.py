@@ -25,7 +25,8 @@ from gabe import schedules
 from gabe.app import team_skills
 from gabe.briefing import DAYS, BriefingSettings, build_briefer, company_tz, email_briefing, next_run, run_briefing
 from gabe.claude_code import find_claude, open_in_terminal
-from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService
+from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService, faq_on as slack_faq_on
+from gabe.slack_chat import ChatBridge, ChatSettings, SlackChat
 from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService
 from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
@@ -93,8 +94,17 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             return True
         return Declined(decided.get("note", ""))
 
+    # Talking to Gabe in Slack (gabe/slack_chat.py) shares the FAQ bot's connection. Each Slack
+    # conversation runs as a conversation here; answers go back to Slack.
+    chat_bridge = ChatBridge(state, lambda: slack.web())
+
+    def make_chat(bot):
+        return SlackChat(state.config, bot, chat_bridge.start, faq_on=slack_faq_on,
+                         known_thread=chat_bridge.known_thread,
+                         owner=lambda: app.state.slack_watch.owner_id() if hasattr(app.state, "slack_watch") else "")
+
     slack = SlackService(state.config, approver=faq_approver, on_usage=state.record_usage,
-                         provider_factory=lambda cfg: faq_provider(cfg))
+                         provider_factory=lambda cfg: faq_provider(cfg), chat=make_chat)
     app.state.slack = slack
 
     def slack_bot():
@@ -1427,7 +1437,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
     from gabe.faq.learn import Followups, add_team_answer
     from gabe.faq.library import FaqLibrary
     from gabe.faq.settings import ANSWER_MODES, APP_TOKEN_ENV, BOT_TOKEN_ENV, FaqSettings, SlackSettings
-    from gabe.faq.slack import MANIFEST, question_log, slack_error
+    from gabe.faq.slack import MANIFEST, bot_tokens, question_log, slack_error
 
     def faq_settings() -> FaqSettings:
         s = FaqSettings.from_config(state.config())
@@ -1661,9 +1671,9 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         resync_slack()
         return {**faq(), "joined": joined}
 
-    @app.put("/api/faq/tokens")
-    def faq_tokens(payload: dict = Body(...)):
-        """Slack tokens go in the OS keychain (desktop app), never in gabe.yaml."""
+    def save_bot_tokens(payload: dict, section: str) -> None:
+        """The Slack app's bot and app tokens (shared by the FAQ bot and Slack chat) go in the
+        OS keychain (desktop app), never in gabe.yaml."""
         changes = {}
         for field_name, env, prefix in (("bot_token", BOT_TOKEN_ENV, "xoxb-"), ("app_token", APP_TOKEN_ENV, "xapp-")):
             if field_name not in payload:
@@ -1684,9 +1694,13 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                     os.environ[env] = value
                 else:
                     os.environ.pop(env, None)
-        person_audit("edit_settings", {"section": "faq", "action": "slack tokens " + ", ".join(
+        person_audit("edit_settings", {"section": section, "action": "slack tokens " + ", ".join(
             f"{k.split('_')[1].lower()} {'set' if v else 'removed'}" for k, v in changes.items())})
         resync_slack()
+
+    @app.put("/api/faq/tokens")
+    def faq_tokens(payload: dict = Body(...)):
+        save_bot_tokens(payload, "faq")
         return faq()
 
     # -- the user's own Slack (gabe/slack_watch.py) -----------------------------------
@@ -1718,9 +1732,12 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         manifest["display_information"]["name"] = cfg.assistant_name
         manifest["features"]["bot_user"]["display_name"] = cfg.assistant_name
         manifest["oauth_config"]["scopes"]["user"] = sw.USER_SCOPES
+        bot_token, app_token = bot_tokens(cfg)
         out = {"enabled": s is not None, "manifest": json.dumps(manifest, indent=2), "desktop": desktop,
                "status": slack_watch.status(),
-               "task_rule": Policy.from_config(cfg.policy).decide(sw.NOTE_TOOL).value}
+               "task_rule": Policy.from_config(cfg.policy).decide(sw.NOTE_TOOL).value,
+               "chat": ChatSettings.from_config(cfg).to_dict(), "owner": slack_watch.owner_id(),
+               "bot": {"status": slack.status(), "bot_token_set": bool(bot_token), "app_token_set": bool(app_token)}}
         if s is not None:
             out.update(settings=s.to_dict(), token_set=bool(s.user_token),
                        recent=[{k: m[k] for k in ("ts", "where", "who", "text", "mine")}
@@ -1780,6 +1797,26 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         person_audit("edit_settings", {"section": "slack", "action": f"user token {'set' if value else 'removed'}"})
         if value:
             threading.Thread(target=lambda: slack_watch.tick(force=True), daemon=True, name="slack-watch-now").start()
+        return slack_info()
+
+    @app.put("/api/slack/chat")
+    def slack_chat_save(payload: dict = Body(...)):
+        """Who can talk to Gabe in Slack, and where."""
+        if sw.WatchSettings.from_config(state.config()) is None:
+            bad("Slack isn't turned on.", 409)
+        current = ChatSettings.from_config(state.config())
+        new = ChatSettings.from_dict({**current.to_dict(), **{k: payload[k] for k in ("enabled", "people", "channels") if k in payload}})
+        bad_ids = [p for p in new.people if not re.fullmatch(r"[UW][A-Z0-9]{6,}", p)]
+        if bad_ids:
+            bad(f"Not a Slack member ID: {', '.join(bad_ids)}. Find it under a person's profile → ⋯ → Copy member ID.")
+        edit_slack(lambda st: st.update(chat=new.to_dict()))
+        person_audit("edit_settings", {"section": "slack", "action": "chat " + ("on" if new.enabled else "off")})
+        resync_slack()
+        return slack_info()
+
+    @app.put("/api/slack/bot-tokens")
+    def slack_bot_tokens(payload: dict = Body(...)):
+        save_bot_tokens(payload, "slack")
         return slack_info()
 
     @app.post("/api/slack/scan")
