@@ -149,10 +149,11 @@ Done: Gmail access (search, read, draft, send), daily briefing (`gabe brief`, `g
 
 1. **Web UI**: planned in [UI_PLAN.md](UI_PLAN.md). Needs async approvals and persistent sessions first.
 2. **Slack integration**: done: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)) and watching
-   the user's own Slack ([SLACK.md](SLACK.md)). Next: thread replies and mentions outside
-   watched channels (needs search or user events), talk
-   to Gabe in DMs and channels, approve actions with Slack buttons, post the daily brief to a
-   channel, on the same Socket Mode connection.
+   the user's own Slack ([SLACK.md](SLACK.md)), and talking to Gabe in DMs and channels
+   (`gabe/slack_chat.py`: each Slack conversation runs as an app conversation, answers posted
+   back, on the FAQ bot's Socket Mode connection). Next: thread replies and mentions outside
+   watched channels (needs search or user events), approve actions with Slack buttons, post the
+   daily brief to a channel.
 3. More connectors. Done: MCP client (`gabe/integrations/mcp.py`), so any MCP server
    (Calendar, Drive, Slack, Notion, Linear...) plugs in as integrations under the same
    policy. Next: OAuth for remote MCP servers (bearer headers only today), then native

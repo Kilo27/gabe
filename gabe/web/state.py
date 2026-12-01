@@ -311,6 +311,7 @@ class Sessions:
                     m["status"] = "waiting"
                     m["activity"].append({"kind": "approval", "approval_id": rec["id"], "tool": tool.name, "ts": now()})
                 self._patch_message(sid, live.message_id, waiting)
+                self.app.session_event(sid, "approval", {"message_id": live.message_id, "approval_id": rec["id"]})
                 decided = self.app.approvals.wait(rec["id"])
                 self._patch_message(sid, live.message_id, lambda m: m.update(status="working"))
                 if decided.get("status") == "approved":
@@ -334,6 +335,7 @@ class Sessions:
                     m["status"] = "waiting"
                     m["activity"].append({"kind": "approval", "approval_id": rec["id"], "tool": "ask_user", "ts": now()})
                 self._patch_message(sid, live.message_id, waiting)
+                self.app.session_event(sid, "question", {"message_id": live.message_id, "approval_id": rec["id"]})
                 answered = self.app.approvals.wait(rec["id"])
                 self._patch_message(sid, live.message_id, lambda m: m.update(status="working"))
                 if answered.get("status") == "answered":
@@ -402,6 +404,7 @@ class Sessions:
             self._store(sid).update(lambda s: s.update(status="idle"))
             live.running = False
             self.app.track("end", {"agent": root}, sid)
+            self.app.session_event(sid, "reply", {"message_id": reply_id, **patch})
             try:
                 self._announce(sid, root, prompt, reply_id, error)
             except Exception:  # an announcement must never break the run
@@ -554,6 +557,16 @@ class WebState:
         # Live view of who is doing what: agent log name -> {"working": n, "now": {...}, "session": id}
         self.live: dict[str, dict[str, Any]] = {}
         self.live_lock = threading.Lock()
+        # Called as (session id, kind, data) when a reply finishes ("reply") or starts waiting on a
+        # person ("approval", "question"). Slack chat uses it to post back where it was asked.
+        self.session_hooks: list[Callable[[str, str, dict[str, Any]], None]] = []
+
+    def session_event(self, sid: str, kind: str, data: dict[str, Any]) -> None:
+        for hook in list(self.session_hooks):
+            try:
+                hook(sid, kind, data)
+            except Exception:  # a listener must never break a run
+                log.exception("session hook failed on %s %s", kind, sid)
 
     def track(self, kind: str, data: dict[str, Any], sid: str | None = None) -> None:
         """Keep a small live picture of each agent from the agent loop's events.

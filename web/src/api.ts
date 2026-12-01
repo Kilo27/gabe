@@ -192,9 +192,12 @@ export type Faq = {
 export type SlackWatch = {
   enabled: boolean; manifest: string; desktop: boolean; task_rule: Decision; token_set?: boolean;
   settings?: { direct_messages: boolean; channels: string[]; every_minutes: number; note_tasks: boolean; task_owner: string; model: string };
-  status: { state: "off" | "missing_token" | "watching" | "error"; error?: string; user?: string; workspace?: string; last_scan?: string;
+  status: { state: "off" | "missing_token" | "watching" | "error"; error?: string; user?: string; user_id?: string; workspace?: string; last_scan?: string;
     conversations?: number; missing?: string[]; new_messages?: number; tasks_noted?: number; next_scan?: string };
   recent?: { ts: string; where: string; who: string; text: string; mine: boolean }[];
+  chat: { enabled: boolean; people: string[]; channels: string[] };
+  owner: string;
+  bot: { status: Faq["status"]; bot_token_set: boolean; app_token_set: boolean };
 };
 
 export type Commit = { sha: string; message: string; date: string };

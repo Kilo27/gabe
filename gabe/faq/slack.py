@@ -59,12 +59,12 @@ REPLY_TOOL = Tool(
 _PERSON_SUBTYPES = {None, "thread_broadcast", "file_share"}
 
 MANIFEST = {
-    "display_information": {"name": "Gabe", "description": "Answers customer questions from your FAQ."},
+    "display_information": {"name": "Gabe", "description": "Your chief of staff, in Slack."},
     "features": {"bot_user": {"display_name": "Gabe", "always_online": True},
                  "app_home": {"messages_tab_enabled": True, "messages_tab_read_only_enabled": False}},
     "oauth_config": {"scopes": {"bot": [
         "app_mentions:read", "channels:history", "channels:join", "channels:read", "groups:history", "groups:read",
-        "im:history", "im:read", "mpim:history", "chat:write", "users:read",
+        "im:history", "im:read", "mpim:history", "chat:write", "reactions:write", "users:read",
     ]}},
     "settings": {
         "event_subscriptions": {"bot_events": ["message.channels", "message.groups", "message.im", "message.mpim"]},
@@ -497,21 +497,38 @@ class SlackFaqBot:
         return told
 
 
+def bot_tokens(cfg: Config) -> tuple[str, str]:
+    """The Slack app's bot and app tokens: the FAQ bot's settings, else SLACK_BOT_TOKEN / SLACK_APP_TOKEN."""
+    s = FaqSettings.from_config(cfg)
+    sl = s.slack if s else SlackSettings.from_dict({})
+    return sl.bot_token, sl.app_token
+
+
+def faq_on(cfg: Config) -> bool:
+    s = FaqSettings.from_config(cfg)
+    return bool(s and s.slack.enabled)
+
+
 class SlackService:
-    """Keeps the bot connected while Gabe runs: connects when the bot is turned on and both
-    tokens are there, reconnects when they change, disconnects when it's turned off."""
+    """Keeps the bot connected while Gabe runs: connects when the FAQ bot or Slack chat is turned
+    on and both tokens are there, reconnects when they change, disconnects when both are off.
+    With `chat` (bot -> SlackChat), each message goes to chat first and to the FAQ bot if chat
+    doesn't take it."""
 
     RETRY_AFTER = 60
 
     def __init__(self, load_config: Callable[[], Config], *, approver: Approver = deny_all,
                  on_usage: Callable[[dict[str, Any]], None] | None = None,
-                 provider_factory: Callable[[Config], Provider] | None = None) -> None:
+                 provider_factory: Callable[[Config], Provider] | None = None,
+                 chat: Callable[["SlackFaqBot"], Any] | None = None) -> None:
         self.load_config = load_config
         self.approver = approver
         self.on_usage = on_usage
         self.provider_factory = provider_factory
+        self.chat_factory = chat
         self._client = None
         self._bot: SlackFaqBot | None = None
+        self._chat = None
         self._pool: ThreadPoolExecutor | None = None
         self._sig: tuple | None = None
         self._failed: tuple[tuple, float] | None = None
@@ -528,28 +545,28 @@ class SlackService:
         with self._lock:
             try:
                 cfg = self.load_config()
-                settings = FaqSettings.from_config(cfg)
+                on = faq_on(cfg) or (self.chat_factory is not None and _chat_on(cfg))
+                bot_token, app_token = bot_tokens(cfg)
             except Exception as e:
                 self._state = {"state": "error", "error": f"{e}"}
                 return
-            s = settings.slack if settings else None
-            if not s or not s.enabled:
+            if not on:
                 self._stop()
                 self._state = {"state": "off"}
                 return
-            if not (s.bot_token and s.app_token):
+            if not (bot_token and app_token):
                 self._stop()
-                self._state = {"state": "missing_tokens", "bot_token": bool(s.bot_token), "app_token": bool(s.app_token)}
+                self._state = {"state": "missing_tokens", "bot_token": bool(bot_token), "app_token": bool(app_token)}
                 return
-            sig = (s.bot_token, s.app_token)
+            sig = (bot_token, app_token)
             if sig == self._sig and self._client is not None:
                 return
             if self._failed and self._failed[0] == sig and time.time() - self._failed[1] < self.RETRY_AFTER:
                 return
             self._stop()
-            self._start(s, sig)
+            self._start(sig)
 
-    def _start(self, s: SlackSettings, sig: tuple) -> None:
+    def _start(self, sig: tuple) -> None:
         try:
             from slack_sdk import WebClient
             from slack_sdk.socket_mode import SocketModeClient
@@ -560,17 +577,18 @@ class SlackService:
             return
         self._state = {"state": "connecting"}
         try:
-            web = WebClient(token=s.bot_token)
+            web = WebClient(token=sig[0])
             bot = SlackFaqBot(self.load_config, web, approver=self.approver, on_usage=self.on_usage,
                               provider_factory=self.provider_factory)
-            client = SocketModeClient(app_token=s.app_token, web_client=web, auto_reconnect_enabled=True)
+            chat = self.chat_factory(bot) if self.chat_factory else None
+            client = SocketModeClient(app_token=sig[1], web_client=web, auto_reconnect_enabled=True)
             pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="slack-faq")
 
             def on_request(c, req):
                 c.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id))  # ack within 3 s
                 if req.type == "events_api":
                     event = (req.payload or {}).get("event") or {}
-                    pool.submit(self._safe_handle, bot, event)
+                    pool.submit(self._safe_handle, bot, event, chat)
 
             client.socket_mode_request_listeners.append(on_request)
             client.connect()
@@ -583,14 +601,16 @@ class SlackService:
             self._failed = (sig, time.time())
             log.warning("Slack FAQ bot couldn't connect: %s", msg)
             return
-        self._client, self._bot, self._pool, self._sig, self._failed = client, bot, pool, sig, None
+        self._client, self._bot, self._chat, self._pool, self._sig, self._failed = client, bot, chat, pool, sig, None
         self._state = {"state": "connected", "workspace": bot.workspace, "bot_user": bot.bot_user_id}
         log.info("Slack FAQ bot connected to %s", bot.workspace)
 
     @staticmethod
-    def _safe_handle(bot: SlackFaqBot, event: dict[str, Any]) -> None:
+    def _safe_handle(bot: SlackFaqBot, event: dict[str, Any], chat: Any = None) -> None:
         try:
-            outcome = bot.handle(event)
+            outcome = chat.handle(event) if chat is not None else None
+            if outcome is None:
+                outcome = bot.handle(event)
             log.debug("slack event %s -> %s", event.get("ts"), outcome)
         except Exception:
             log.exception("Slack FAQ bot failed on an event")
@@ -603,7 +623,7 @@ class SlackService:
                 pass
         if self._pool is not None:
             self._pool.shutdown(wait=False)
-        self._client = self._bot = self._pool = None
+        self._client = self._bot = self._chat = self._pool = None
         self._sig = None
 
     def bot(self) -> SlackFaqBot:
@@ -612,7 +632,17 @@ class SlackService:
             raise RuntimeError("Slack isn't connected.")
         return self._bot
 
+    def web(self) -> Any:
+        """The connected Slack client, or None."""
+        return self._bot.web if self._bot is not None else None
+
     def stop(self) -> None:
         with self._lock:
             self._stop()
             self._state = {"state": "off"}
+
+
+def _chat_on(cfg: Config) -> bool:
+    from gabe.slack_chat import ChatSettings
+
+    return ChatSettings.from_config(cfg).enabled
