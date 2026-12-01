@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api, type Approval, type Notice, type Overview } from "../api";
 import { AREAS, type Area } from "../lib/areas";
+import { BrandMark } from "./BrandMark";
 
 type Theme = "system" | "light" | "dark";
 
@@ -161,8 +162,11 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className="rail" aria-label="Main">
         <div className="brand">
-          <div className="brand-name">{data?.assistant ?? "Gabe"}</div>
-          <div className="brand-co">{data?.company ?? "Your chief of staff"}</div>
+          <BrandMark />
+          <div className="brand-text">
+            <div className="brand-name">{data?.assistant ?? "Gabe"}</div>
+            <div className="brand-co">{data?.company ?? "Your chief of staff"}</div>
+          </div>
         </div>
         <nav className="nav">
           {AREAS.map((a, i) => (

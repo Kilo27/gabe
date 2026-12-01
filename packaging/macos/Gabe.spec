@@ -4,6 +4,10 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 VERSION = os.environ.get("GABE_VERSION", "0.1.0")
+# The macOS 26 layered icon, compiled from Gabe.icon by build.sh (Xcode 26+). Gabe.icns stays
+# CFBundleIconFile either way, and is the only icon in builds without it.
+CAR = os.path.join(ROOT, "packaging", "build", "icons", "car", "Assets.car")
+HAS_CAR = os.path.exists(CAR)
 
 hidden = (
     collect_submodules("gabe")            # integrations are imported by name at runtime
@@ -22,6 +26,7 @@ datas = (
     + ([(os.path.join(ROOT, "packaging", "google_oauth_client.json"), "gabe/defaults")]
        if os.path.exists(os.path.join(ROOT, "packaging", "google_oauth_client.json")) else [])
     + collect_data_files("googleapiclient")   # Gmail API discovery documents
+    + ([(CAR, ".")] if HAS_CAR else [])       # lands in Contents/Resources
 )
 
 a = Analysis(
@@ -51,5 +56,6 @@ app = BUNDLE(
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.productivity",
         "NSRequiresAquaSystemAppearance": False,
+        **({"CFBundleIconName": "Gabe"} if HAS_CAR else {}),
     },
 )

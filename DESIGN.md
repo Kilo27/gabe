@@ -67,8 +67,10 @@ Playbooks · Advanced (API key and usage, Claude Code, Updates). Old tab address
 
 ## Type
 
-IBM Plex Sans Variable for everything (self-hosted via `@fontsource-variable/ibm-plex-sans`);
-IBM Plex Mono (`--mono`) only for times, counts, dates and code. Page titles 28/600 over a 2px
+IBM Plex Sans Variable for everything (self-hosted via `@fontsource-variable/ibm-plex-sans`)
+except the assistant's name beside the mark in the rail, which is the wordmark face: Manrope
+Variable 800 (`--brand-font`, `@fontsource-variable/manrope`), `--text-lg`, -0.03em. Nothing else
+uses Manrope. IBM Plex Mono (`--mono`) only for times, counts, dates and code. Page titles 28/600 over a 2px
 ink rule; section heads 13/600 uppercase, tracked 0.05em, over a 2px rule in the area hue; body
 14.5/1.5; meta 13. Tabular numerals everywhere. Six sizes only, as tokens: `--text-xs` 12,
 `--text-sm` 13, `--text-md` 14.5, `--text-lg` 17, `--text-xl` 22, `--text-2xl` 28.
@@ -95,6 +97,29 @@ brief's own title line is not rendered.
 
 Terse. Labels and buttons carry meaning; no explanatory subtitles or helper paragraphs.
 Tool names, IDs and config keys are always translated (`web/src/lib/tools.ts`).
+
+## Brand
+
+The mark is the category's own form, drawn to the standard of the apps beside it in the Dock: a
+white tile (#ffffff to #eef0f5, 824 on the 1024 macOS grid, rx 186, hairline edge) holding a
+geometric single-storey g (stroke 100) and a four-point spark, both in one violet-to-blue gradient
+(#7a5cff to #2f97ff). The gradient belongs to the mark only; the UI keeps its area hues, and the
+tile stays white in both themes. (Chosen over a dated rubber stamp and a sign-here flag; the
+rounds are in `docs/mockups/brand-directions.html` and `docs/mockups/brand-mark.html`.)
+
+| File | Use |
+|---|---|
+| `packaging/icon.svg` | Master, 32 pt and up; baked macOS shadow |
+| `packaging/icon-small.svg` | 16 pt: the g alone, x1.2, stroke 112, no spark |
+| `packaging/make_icons.sh` | Renders `Gabe.icns` and `Gabe.ico` from the two masters (Windows frames cropped to the tile, no shadow) |
+| `web/public/favicon.svg` | Small master cropped to the tile |
+| `web/src/components/BrandMark.tsx` | The tile in the app: 28px beside the assistant's name, with a 1px `--rail-line` ring so the white tile holds on the white rail |
+| `brand/gabe-wordmark.svg`, `-light` | "Gabe" outlined in Manrope 800, -0.03em, #1b2533 / #f2f3f6 |
+| `brand/gabe-lockup.svg`, `-dark` | Tile, gap 0.28 x tile, name at tile height |
+| `brand/gabe-lockup-stacked.svg`, `-dark` | Tile over the name at 0.25 x tile, centred |
+
+The rail's name stays live text (`assistant.name` is configurable per company); the outlined
+wordmark is for places where the name is always Gabe.
 
 ## Layout
 
