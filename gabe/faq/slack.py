@@ -513,15 +513,21 @@ class SlackService:
     """Keeps the bot connected while Gabe runs: connects when the FAQ bot or Slack chat is turned
     on and both tokens are there, reconnects when they change, disconnects when both are off.
     With `chat` (bot -> SlackChat), each message goes to chat first and to the FAQ bot if chat
-    doesn't take it."""
+    doesn't take it. With `on_message` (and `listen` true), every message event goes there too,
+    including the ones the app gets as the user (its user events) rather than as the bot."""
 
     RETRY_AFTER = 60
 
     def __init__(self, load_config: Callable[[], Config], *, approver: Approver = deny_all,
                  on_usage: Callable[[dict[str, Any]], None] | None = None,
                  provider_factory: Callable[[Config], Provider] | None = None,
-                 chat: Callable[["SlackFaqBot"], Any] | None = None) -> None:
+                 chat: Callable[["SlackFaqBot"], Any] | None = None,
+                 on_message: Callable[[dict[str, Any]], None] | None = None,
+                 listen: Callable[[Config], bool] | None = None) -> None:
         self.load_config = load_config
+        self.on_message = on_message
+        self.listen = listen or (lambda cfg: False)
+        self._sees: dict[str, tuple[bool, float]] = {}
         self.approver = approver
         self.on_usage = on_usage
         self.provider_factory = provider_factory
@@ -545,7 +551,8 @@ class SlackService:
         with self._lock:
             try:
                 cfg = self.load_config()
-                on = faq_on(cfg) or (self.chat_factory is not None and _chat_on(cfg))
+                on = faq_on(cfg) or (self.chat_factory is not None and _chat_on(cfg)) or \
+                    (self.on_message is not None and self.listen(cfg))
                 bot_token, app_token = bot_tokens(cfg)
             except Exception as e:
                 self._state = {"state": "error", "error": f"{e}"}
@@ -587,8 +594,14 @@ class SlackService:
             def on_request(c, req):
                 c.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id))  # ack within 3 s
                 if req.type == "events_api":
-                    event = (req.payload or {}).get("event") or {}
-                    pool.submit(self._safe_handle, bot, event, chat)
+                    payload = req.payload or {}
+                    event = payload.get("event") or {}
+                    if self.on_message is not None and event.get("type") == "message":
+                        try:
+                            self.on_message(event)
+                        except Exception:
+                            log.exception("Slack message listener failed")
+                    pool.submit(self._route, bot, payload, event, chat)
 
             client.socket_mode_request_listeners.append(on_request)
             client.connect()
@@ -604,6 +617,29 @@ class SlackService:
         self._client, self._bot, self._chat, self._pool, self._sig, self._failed = client, bot, chat, pool, sig, None
         self._state = {"state": "connected", "workspace": bot.workspace, "bot_user": bot.bot_user_id}
         log.info("Slack FAQ bot connected to %s", bot.workspace)
+
+    def _route(self, bot: SlackFaqBot, payload: dict[str, Any], event: dict[str, Any], chat: Any) -> None:
+        """Events the bot can see go to chat and the FAQ bot. One the app got only as the user
+        (a DM between two people, say) stays out of them."""
+        auths = payload.get("authorizations")
+        if not auths or any(a.get("is_bot") for a in auths) or self._bot_sees(bot, event.get("channel", "")):
+            self._safe_handle(bot, event, chat)
+
+    def _bot_sees(self, bot: SlackFaqBot, channel: str) -> bool:
+        """Whether the bot is in a conversation (Slack names one installation per event, which may
+        be the user's even where the bot is too)."""
+        if not channel:
+            return False
+        hit = self._sees.get(channel)
+        if hit and time.time() - hit[1] < 600:
+            return hit[0]
+        try:
+            c = _ok(bot.web.conversations_info(channel=channel)).get("channel") or {}
+            sees = bool(c.get("is_member") or c.get("is_im"))
+        except Exception:
+            sees = False  # channel_not_found: a conversation the bot isn't in
+        self._sees[channel] = (sees, time.time())
+        return sees
 
     @staticmethod
     def _safe_handle(bot: SlackFaqBot, event: dict[str, Any], chat: Any = None) -> None:

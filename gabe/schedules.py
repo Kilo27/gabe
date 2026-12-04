@@ -6,6 +6,9 @@ is due, in its own conversation, under the same approval policy as any other job
 starts with a fresh memory, so the instruction must stand on its own. A run that finds
 nothing worth telling the user ends with NOTHING_TO_REPORT and stays quiet.
 
+A job with `on_slack_message` also runs as soon as a Slack message arrives from someone else in
+the user's watched conversations (gabe/slack_watch.py), on top of its timetable.
+
 Schedules live in data/schedules.json. Times are in the company timezone.
 """
 
@@ -27,7 +30,7 @@ NOTHING_TO_REPORT = "NOTHING TO REPORT"
 
 RUN_NOTE = """
 
-(This is a scheduled run of "{name}", {when}. {last}Nobody is watching it live. Do the job.
+(This is a scheduled run of "{name}", {when}. {last}{trigger}Nobody is watching it live. Do the job.
 If there is nothing the user needs to know, reply with exactly: {quiet}
 Otherwise lead with what needs their attention.)"""
 
@@ -135,12 +138,19 @@ def describe(s: dict[str, Any]) -> str:
     n = s["every_minutes"]
     every = (f"every {n // 60} hours" if n % 60 == 0 and n > 60 else "every hour" if n == 60
              else f"every {n} minutes")
-    return ", ".join(x for x in (every, s.get("between"), on) if x)
+    out = ", ".join(x for x in (every, s.get("between"), on) if x)
+    return out + (", and when a Slack message arrives" if s.get("on_slack_message") else "")
 
 
-def run_prompt(s: dict[str, Any]) -> str:
+def run_prompt(s: dict[str, Any], trigger: str = "") -> str:
     last = f"The previous run was at {s['last_run'][:16].replace('T', ' ')}. " if s.get("last_run") else ""
-    return s["instruction"] + RUN_NOTE.format(name=s["name"], when=describe(s), last=last, quiet=NOTHING_TO_REPORT)
+    return s["instruction"] + RUN_NOTE.format(name=s["name"], when=describe(s), last=last,
+                                              trigger=f"{trigger} " if trigger else "", quiet=NOTHING_TO_REPORT)
+
+
+def on_slack(cfg: Config) -> list[dict[str, Any]]:
+    """Active schedules that run when a Slack message arrives."""
+    return [dict(s) for s in store(cfg).load()["schedules"] if s.get("on_slack_message") and not s.get("paused")]
 
 
 def is_quiet(answer: str) -> bool:
@@ -169,7 +179,7 @@ def _check_member(cfg: Config, member: str | None) -> str | None:
 
 def create(cfg: Config, name: str, instruction: str, every_minutes: int | None = None, at: str | None = None,
            days: list[str] | None = None, between: str | None = None, created_by: str = "",
-           member: str | None = None) -> dict[str, Any]:
+           member: str | None = None, on_slack_message: bool = False) -> dict[str, Any]:
     if not instruction.strip():
         raise ValueError("Say what to do on each run.")
     member = _check_member(cfg, member)
@@ -177,7 +187,8 @@ def create(cfg: Config, name: str, instruction: str, every_minutes: int | None =
     now = _now(cfg)
     s = {"id": uuid.uuid4().hex[:8], "name": (name.strip() or instruction.strip())[:60], "instruction": instruction.strip(),
          **timing, "paused": False, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-         "created_by": created_by, "last_run": None, "runs": 0, "session_id": None, "member": member}
+         "created_by": created_by, "last_run": None, "runs": 0, "session_id": None, "member": member,
+         "on_slack_message": bool(on_slack_message)}
     s["next_run"] = next_after(s, now).isoformat(timespec="seconds")
     store(cfg).update(lambda d: d["schedules"].append(s))
     return _public(s)
@@ -201,6 +212,8 @@ def update(cfg: Config, id: str, **changes: Any) -> dict[str, Any]:
             between = changes.get("between") if changes.get("between") is not None else (s.get("between") if every else None)
             s.update(normalise(every, at, changes.get("days") or s.get("days"), between or None))
             s["next_run"] = next_after(s, _now(cfg)).isoformat(timespec="seconds")
+        if changes.get("on_slack_message") is not None:
+            s["on_slack_message"] = bool(changes["on_slack_message"])
         for k in ("name", "instruction"):
             if changes.get(k):
                 s[k] = str(changes[k]).strip()
@@ -274,6 +287,10 @@ _TIMING = {
              "description": "Days it runs on. Leave out for every day."},
     "between": {"type": "string",
                 "description": "With every_minutes only: hours it runs in, HH:MM-HH:MM (e.g. 08:00-18:00)."},
+    "on_slack_message": {"type": "boolean",
+                         "description": "Also run within seconds whenever someone sends a message in the user's "
+                                        "watched Slack (DMs, group DMs, watched channels), on top of the timetable. "
+                                        "Use it for anything that should respond to Slack straight away."},
 }
 
 
@@ -286,10 +303,11 @@ def schedule_tools(cfg: Config, created_by: str) -> list[Tool]:
                                            "whose job it is."}}
 
     def schedule_job(name: str, instruction: str, every_minutes: int | None = None, at: str | None = None,
-                     days: list[str] | None = None, between: str | None = None, assign_to: str | None = None):
+                     days: list[str] | None = None, between: str | None = None, assign_to: str | None = None,
+                     on_slack_message: bool = False):
         try:
             s = create(cfg, name, instruction, every_minutes, at, days, between, created_by=created_by,
-                       member=assign_to)
+                       member=assign_to, on_slack_message=on_slack_message)
         except ValueError as e:
             return f"Not scheduled: {e}"
         who = f" {team.get(s['member']).name} runs it." if s.get("member") else ""
@@ -321,7 +339,8 @@ def schedule_tools(cfg: Config, created_by: str) -> list[Tool]:
                 "own (assign_to). Set it up yourself, don't delegate the setting up. Each run starts "
                 "fresh without this conversation, so write `instruction` as a complete, standalone "
                 "request (what to do, what counts as worth reporting). Runs are quiet when there's "
-                "nothing to report. Times are in the company timezone. Runs while the Gabe app is open; "
+                "nothing to report. Times are in the company timezone. For work that should respond to Slack "
+                "as messages come in, set on_slack_message: it then runs within seconds of a new message. Runs while the Gabe app is open; "
                 "a missed run happens once when it next opens."
             ),
             input_schema=schema(

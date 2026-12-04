@@ -27,7 +27,7 @@ from gabe.briefing import DAYS, BriefingSettings, build_briefer, company_tz, ema
 from gabe.claude_code import find_claude, open_in_terminal
 from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService, faq_on as slack_faq_on
 from gabe.slack_chat import ChatBridge, ChatSettings, SlackChat
-from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService
+from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService, WatchSettings as _WatchSettings
 from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
 from gabe.policy import Decision, Declined, Policy
@@ -103,8 +103,20 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                          known_thread=chat_bridge.known_thread,
                          owner=lambda: app.state.slack_watch.owner_id() if hasattr(app.state, "slack_watch") else "")
 
+    sw_settings = _WatchSettings.from_config
+
+    def slack_message(event):
+        # Every message event, the app's user events included: the watcher reads it at once.
+        if hasattr(app.state, "slack_watch"):
+            app.state.slack_watch.poke(event)
+
+    def watching(cfg) -> bool:
+        s = sw_settings(cfg)
+        return bool(s and s.user_token)
+
     slack = SlackService(state.config, approver=faq_approver, on_usage=state.record_usage,
-                         provider_factory=lambda cfg: faq_provider(cfg), chat=make_chat)
+                         provider_factory=lambda cfg: faq_provider(cfg), chat=make_chat,
+                         on_message=slack_message, listen=watching)
     app.state.slack = slack
 
     def slack_bot():
@@ -140,9 +152,14 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         state.notify("done", f"{len(tasks)} {'task' if len(tasks) == 1 else 'tasks'} from Slack", titles)
 
     watch_kw = {"reader_factory": slack_reader_factory} if slack_reader_factory else {}
+    def slack_arrived(messages):
+        # Someone wrote in the user's watched Slack: jobs set to run on a Slack message run now.
+        if not state.config().paused:
+            state.run_on_slack_message(messages)
+
     slack_watch = SlackWatchService(state.config, approver=watch_approver, on_tasks=tasks_noted,
                                     on_usage=state.record_usage, provider_factory=lambda cfg: faq_provider(cfg),
-                                    **watch_kw)
+                                    on_arrived=slack_arrived, **watch_kw)
     app.state.slack_watch = slack_watch
 
     def watch_slack():
@@ -542,7 +559,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     @app.patch("/api/schedules/{sched_id}")
     def edit_schedule(sched_id: str, payload: dict = Body(...)):
-        allowed = {k: payload[k] for k in ("paused", "name", "instruction", "every_minutes", "at", "days", "between", "member")
+        allowed = {k: payload[k] for k in ("paused", "name", "instruction", "every_minutes", "at", "days", "between", "member",
+                                                 "on_slack_message")
                    if k in payload}
         try:
             s = schedules.update(state.config(), sched_id, **allowed)
@@ -1732,6 +1750,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         manifest["display_information"]["name"] = cfg.assistant_name
         manifest["features"]["bot_user"]["display_name"] = cfg.assistant_name
         manifest["oauth_config"]["scopes"]["user"] = sw.USER_SCOPES
+        manifest["settings"]["event_subscriptions"]["user_events"] = sw.USER_EVENTS
         bot_token, app_token = bot_tokens(cfg)
         out = {"enabled": s is not None, "manifest": json.dumps(manifest, indent=2), "desktop": desktop,
                "status": slack_watch.status(),

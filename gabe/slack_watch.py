@@ -4,7 +4,8 @@ This is separate from the FAQ bot (gabe/faq/slack.py), which talks to customers 
 Here Gabe reads Slack *as the user*, with a user token (xoxp-...), so it sees their direct
 messages, group DMs and the channels they choose to watch. Nothing is posted by the watcher.
 
-Every few minutes (`every_minutes`) a scan:
+Every few minutes (`every_minutes`) a scan, and straight away when Slack says a message has
+arrived (the app's user events, over the bot's Socket Mode connection: `SlackWatchService.poke`):
 
     new messages since last time (per conversation) -> data/slack/messages.json (7 days)
         -> a small model picks out anything the user is asked to do or said they'd do
@@ -64,6 +65,12 @@ ACTIVE_DAYS = 3        # conversations with messages this recent are read on eve
 # Scopes the user token needs. They go in the app manifest next to the FAQ bot's.
 USER_SCOPES = ["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "im:read",
                "mpim:history", "mpim:read", "users:read"]
+
+# Message events the app subscribes to as the user, so a new message is read at once rather than
+# at the next scan. They arrive over the bot's Socket Mode connection.
+USER_EVENTS = ["message.channels", "message.groups", "message.im", "message.mpim"]
+
+POKE_DELAY = 1.5  # seconds: messages sent in a quick burst are read together
 
 # The same name as the tasks integration's action, so the company's rule for it applies here.
 NOTE_TOOL = Tool(
@@ -165,6 +172,7 @@ class SlackReader:
         self.url: str = ident.get("url", "")
         self._users: dict[str, str] = {}
         self._channels: dict[str, dict[str, Any]] | None = None
+        self._watched: tuple[float, tuple, tuple[list[dict[str, Any]], list[str]]] | None = None
 
     def user_name(self, uid: str) -> str:
         if not uid:
@@ -234,6 +242,17 @@ class SlackReader:
                 unique.append(c)
         return unique, missing
 
+    def watched_cached(self, s: WatchSettings, need: set[str], ttl: float = 300) -> tuple[list[dict[str, Any]], list[str]]:
+        """`watched`, reused for a few minutes unless a conversation in `need` isn't in it (a new DM,
+        say). For reading one conversation as soon as a message arrives, without listing them all."""
+        key = (s.direct_messages, tuple(s.channels))
+        c = self._watched
+        if c is None or c[1] != key or time.time() - c[0] > ttl or not need <= {x["id"] for x in c[2][0]}:
+            if s.channels:
+                self._channels = None  # a channel joined since
+            self._watched = c = (time.time(), key, self.watched(s))
+        return [dict(x) for x in c[2][0]], list(c[2][1])
+
     def history(self, channel: str, oldest: str) -> list[dict[str, Any]]:
         r = _ok(self.web.conversations_history(channel=channel, oldest=oldest, inclusive=False, limit=200))
         return list(reversed(r.get("messages", [])))  # oldest first
@@ -286,11 +305,16 @@ def _is_person(m: dict[str, Any]) -> bool:
         and bool((m.get("text") or "").strip())
 
 
-def fetch_new(cfg: Config, reader: SlackReader, s: WatchSettings) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def fetch_new(cfg: Config, reader: SlackReader, s: WatchSettings,
+              only: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Read what's new since the last scan and add it to the message log. Returns the new
     messages (oldest first) and a summary (conversations read, channels not found, whether
-    Slack asked to slow down)."""
-    convs, missing = reader.watched(s)
+    Slack asked to slow down). `only`: just these conversations (ids), if they're watched."""
+    if only is None:
+        convs, missing = reader.watched(s)
+    else:
+        convs, missing = reader.watched_cached(s, only)
+        convs = [c for c in convs if c["id"] in only]
     st = _state(cfg).load()
     known: dict[str, dict[str, Any]] = st.get("conversations") or {}
     now = utc_now()
@@ -466,16 +490,27 @@ _SCAN_LOCK = threading.Lock()  # the watcher, the brief and the tools never read
 
 
 def scan(cfg: Config, reader: SlackReader, provider: Provider | None = None, approver: Approver = deny_all,
-         on_usage: Callable[[dict[str, Any]], None] | None = None, with_tasks: bool = True) -> dict[str, Any]:
-    """One look at Slack: log new messages and, if turned on, note tasks from them."""
+         on_usage: Callable[[dict[str, Any]], None] | None = None, with_tasks: bool = True,
+         only: set[str] | None = None,
+         on_new: Callable[[list[dict[str, Any]]], None] | None = None) -> dict[str, Any]:
+    """One look at Slack: log new messages and, if turned on, note tasks from them. `only`: just
+    these conversations. `on_new` gets the new messages as soon as they're logged, before tasks
+    are noted."""
     with _SCAN_LOCK:
-        return _scan(cfg, reader, provider, approver, on_usage, with_tasks)
+        return _scan(cfg, reader, provider, approver, on_usage, with_tasks, only, on_new)
 
 
 def _scan(cfg: Config, reader: SlackReader, provider: Provider | None, approver: Approver,
-          on_usage: Callable[[dict[str, Any]], None] | None, with_tasks: bool) -> dict[str, Any]:
+          on_usage: Callable[[dict[str, Any]], None] | None, with_tasks: bool,
+          only: set[str] | None = None,
+          on_new: Callable[[list[dict[str, Any]]], None] | None = None) -> dict[str, Any]:
     s = WatchSettings.from_config(cfg) or WatchSettings()
-    new, info = fetch_new(cfg, reader, s)
+    new, info = fetch_new(cfg, reader, s, only)
+    if on_new and new:
+        try:
+            on_new(new)
+        except Exception:
+            log.exception("handling new Slack messages failed")
     added: list[dict[str, Any]] = []
     # Only messages from others or the user's own promises can hold work; the model sees the
     # conversation around them so a reply like "yes please" makes sense.
@@ -534,7 +569,8 @@ class SlackWatchService:
                  provider_factory: Callable[[Config], Provider] | None = None,
                  reader_factory: Callable[[str], SlackReader] = make_reader,
                  on_tasks: Callable[[list[dict[str, Any]]], None] | None = None,
-                 on_usage: Callable[[dict[str, Any]], None] | None = None) -> None:
+                 on_usage: Callable[[dict[str, Any]], None] | None = None,
+                 on_arrived: Callable[[list[dict[str, Any]]], None] | None = None) -> None:
         self.load_config = load_config
         self.approver = approver
         self.provider_factory = provider_factory or (lambda cfg: make_provider(cfg.provider))
@@ -546,6 +582,12 @@ class SlackWatchService:
         self._next = 0.0
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {"state": "off"}
+        # Messages Slack has said arrived (`poke`), read together after POKE_DELAY.
+        self.on_arrived = on_arrived or (lambda m: None)
+        self._poked: set[str] = set()
+        self._poke_lock = threading.Lock()
+        self._poke_timer: threading.Timer | None = None
+        self._live_at: str | None = None
 
     def status(self) -> dict[str, Any]:
         return dict(self._state)
@@ -559,6 +601,50 @@ class SlackWatchService:
         if self._reader is None or token != self._token:
             self._reader, self._token = self.reader_factory(token), token
         return self._reader
+
+    def poke(self, event: dict[str, Any]) -> None:
+        """Slack says a message arrived (a message event). Its conversation is read shortly, with
+        any others that arrive meanwhile, and messages from other people go to `on_arrived`."""
+        channel = event.get("channel")
+        if event.get("type") != "message" or not channel or event.get("subtype") not in _PERSON_SUBTYPES \
+                or event.get("bot_id"):
+            return
+        self._live_at = utc_now().isoformat(timespec="seconds")
+        with self._poke_lock:
+            self._poked.add(channel)
+            if self._poke_timer is None:
+                self._poke_timer = threading.Timer(POKE_DELAY, self._read_poked)
+                self._poke_timer.daemon = True
+                self._poke_timer.start()
+
+    def _read_poked(self) -> None:
+        with self._poke_lock:
+            only, self._poked, self._poke_timer = self._poked, set(), None
+        if not only:
+            return
+        with self._lock:  # after any scan already running
+            try:
+                cfg = self.load_config()
+                s = WatchSettings.from_config(cfg)
+                if s is None or not s.user_token or cfg.paused:
+                    return
+                reader = self.reader(s.user_token)
+
+                def arrived(new: list[dict[str, Any]]) -> None:
+                    theirs = [m for m in new if not m.get("mine")]
+                    if theirs:
+                        self.on_arrived(theirs)
+
+                result = scan(cfg, reader, self.provider_factory(cfg), self.approver, self.on_usage,
+                              only=only, on_new=arrived)
+            except Exception as e:
+                log.warning("Slack read on a new message failed: %s", e)
+                return
+            if self._state.get("state") == "watching":
+                self._state["new_messages"] = self._state.get("new_messages", 0) + result["new_messages"]
+                self._state["live"] = self._live_at
+            if result["tasks"]:
+                self.on_tasks(result["tasks"])
 
     def tick(self, force: bool = False) -> dict[str, Any] | None:
         """Scan if one is due (or `force`). Returns the scan's summary, or None if none ran."""
@@ -597,6 +683,7 @@ class SlackWatchService:
                            "last_scan": utc_now().isoformat(timespec="seconds"),
                            "conversations": result["conversations"], "missing": result["missing"],
                            "new_messages": result["new_messages"], "tasks_noted": len(result["tasks"]),
+                           "live": self._live_at,
                            "next_scan": datetime.fromtimestamp(self._next, timezone.utc).isoformat(timespec="seconds")}
             if result["tasks"]:
                 self.on_tasks(result["tasks"])

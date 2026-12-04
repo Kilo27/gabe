@@ -26,7 +26,7 @@ function Status({ d }: { d: SlackWatch }) {
   return (
     <div className="row gap-8">
       <Chip hue="tasks" dot>Watching</Chip>
-      <span className="faint">{st.user} · {st.workspace} · {st.conversations} conversations · checked {when(st.last_scan)}</span>
+      <span className="faint">{st.user} · {st.workspace} · {st.conversations} conversations · {st.live ? "live" : `checked ${when(st.last_scan)}`}</span>
     </div>
   );
 }
