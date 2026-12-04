@@ -130,7 +130,8 @@ which messages hold work for the user (asked of them, or promised by them). Each
 ("ask" queues it in Approvals). A module lock stops the brief and the watcher reading the same
 messages twice. The brief catches up first and gets the last 24 h as a `<slack>` block; the
 `slack` integration gives agents `slack_messages`, `read_slack_thread` and
-`send_slack_message` (external, `ask_first`: it speaks as the user).
+`send_slack_message` (external, `ask_first`; posted by the Gabe app's bot token, not the user's,
+opening the bot's own DM with a person and joining public channels as needed).
 
 **Standing duties.** A recurring job can carry a `member`: its runs happen in a conversation
 with that team member (`build_gabe(member=...)`), under its own freedom level, instead of Gabe.
