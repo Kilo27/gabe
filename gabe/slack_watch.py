@@ -300,6 +300,29 @@ def recent_messages(cfg: Config, hours: float = 24, include_mine: bool = True) -
             if float(m["ts"]) >= cutoff and (include_mine or not m.get("mine"))]
 
 
+def deleted_ts(event: dict[str, Any]) -> str | None:
+    """The ts of the message a message event says was deleted, or None. A thread's first message
+    isn't deleted outright when it has replies: it turns into a tombstone."""
+    if event.get("subtype") == "message_deleted":
+        return event.get("deleted_ts") or (event.get("previous_message") or {}).get("ts")
+    if event.get("subtype") == "message_changed" and (event.get("message") or {}).get("subtype") == "tombstone":
+        return event["message"].get("ts")
+    return None
+
+
+def forget(cfg: Config, channel: str, ts: str) -> bool:
+    """Drop a deleted message from the log, so nothing reads it as still waiting for an answer."""
+    gone = False
+
+    def drop(d):
+        nonlocal gone
+        keep = [m for m in d["messages"] if not (m["channel"] == channel and m["ts"] == ts)]
+        gone = len(keep) != len(d["messages"])
+        d["messages"] = keep
+    message_store(cfg).update(drop)
+    return gone
+
+
 def _is_person(m: dict[str, Any]) -> bool:
     return m.get("subtype") in _PERSON_SUBTYPES and not m.get("bot_id") and bool(m.get("user")) \
         and bool((m.get("text") or "").strip())
@@ -606,6 +629,13 @@ class SlackWatchService:
         """Slack says a message arrived (a message event). Its conversation is read shortly, with
         any others that arrive meanwhile, and messages from other people go to `on_arrived`."""
         channel = event.get("channel")
+        gone = deleted_ts(event) if event.get("type") == "message" and channel else None
+        if gone:
+            try:
+                forget(self.load_config(), channel, gone)
+            except Exception as e:
+                log.warning("couldn't forget a deleted Slack message: %s", e)
+            return
         if event.get("type") != "message" or not channel or event.get("subtype") not in _PERSON_SUBTYPES \
                 or event.get("bot_id"):
             return
