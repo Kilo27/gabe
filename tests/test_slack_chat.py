@@ -125,7 +125,7 @@ def test_off_means_nothing_is_taken(tmp_path):
 
 def test_settings_round_trip():
     s = ChatSettings.from_dict({"enabled": True, "people": "U1, U2", "channels": ["#ops"]})
-    assert s.to_dict() == {"enabled": True, "people": ["U1", "U2"], "channels": ["#ops"], "share": ""}
+    assert s.to_dict() == {"enabled": True, "people": ["U1", "U2"], "channels": ["#ops"], "share": "", "approvals": True}
 
 
 class FakeSocket:
@@ -312,14 +312,14 @@ def test_approvals_wait_in_the_app_and_slack_is_told(tmp_path, monkeypatch):
 def test_settings_api(tmp_path, monkeypatch):
     c, *_ = _app(_cfg(tmp_path, chat={"enabled": False, "people": []}), monkeypatch, [])
     d = c.get("/api/slack").json()
-    assert d["chat"] == {"enabled": False, "people": [], "channels": [], "share": ""}
+    assert d["chat"] == {"enabled": False, "people": [], "channels": [], "share": "", "approvals": True}
     assert "reactions:write" in d["manifest"] and d["bot"]["status"] == {"state": "off"}
     assert "reactions:write" not in c.get("/api/faq").json().get("manifest", "")  # the FAQ bot's app is its own
     assert c.put("/api/slack/chat", json={"enabled": True, "people": ["not-an-id"]}).status_code == 400
     d = c.put("/api/slack/chat", json={"enabled": True, "people": ["U0123ABCD"]}).json()
-    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": [], "share": ""}
+    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": [], "share": "", "approvals": True}
     d = c.put("/api/slack/chat", json={"share": " Meeting times only. "}).json()
-    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": [], "share": "Meeting times only."}
+    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": [], "share": "Meeting times only.", "approvals": True}
     assert yaml.safe_load((tmp_path / "gabe.yaml").read_text())["integrations"][3]["settings"]["chat"]["enabled"] is True
 
 

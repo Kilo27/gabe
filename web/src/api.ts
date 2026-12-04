@@ -204,7 +204,7 @@ export type SlackWatch = {
   status: { state: "off" | "missing_token" | "watching" | "error"; error?: string; user?: string; user_id?: string; workspace?: string; last_scan?: string;
     conversations?: number; missing?: string[]; new_messages?: number; tasks_noted?: number; next_scan?: string; live?: string | null };
   recent?: { ts: string; where: string; who: string; text: string; mine: boolean }[];
-  chat: { enabled: boolean; people: string[]; channels: string[]; share: string };
+  chat: { enabled: boolean; people: string[]; channels: string[]; share: string; approvals: boolean };
   owner: string;
   bot: { status: Faq["status"]; bot_token_set: boolean; app_token_set: boolean };
 };

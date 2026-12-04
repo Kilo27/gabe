@@ -21,12 +21,19 @@ runs without the other.
 
 ## Set it up
 
-1. Settings → Connections → Slack → **Turn on**.
-2. **Copy app manifest**, then **Create Slack app** → *From an app manifest*. Make a new app for
-   Gabe; don't reuse the FAQ bot's.
-3. *Install App* → install (or reinstall) to the workspace. Copy the **User OAuth Token**
-   (`xoxp-…`) into Settings → Connections → Slack. It's kept in the keychain, never in `gabe.yaml`.
-4. Pick the channels to watch, if any. DMs and group DMs are on by default.
+Settings → Connections → **Gabe in Slack** walks through three steps:
+
+1. **Open Slack** opens Slack's *Create an app* page with Gabe's manifest already filled in. Pick
+   the workspace and create it. This is Gabe's own app; don't reuse the FAQ bot's.
+2. *Install App* → install to the workspace and allow.
+3. Paste its tokens into the one box, in any order, and **Connect**. Gabe picks out each by its
+   prefix: the **bot token** (`xoxb-…`) and **user token** (`xoxp-…`) from *OAuth & Permissions*,
+   and the **app token** (`xapp-…`) from *Basic Information → App-Level Tokens* (generate one
+   with the `connections:write` scope). They're kept in the keychain, never in `gabe.yaml`.
+
+Then pick the channels to watch, if any; DMs and group DMs are on by default. Each token can
+also be set or removed on its own under **Tokens**, which also has **Copy app manifest** for
+updating an existing app.
 
 The status shows **Watching** with your name once it has read Slack. **Check now** reads it
 straight away; otherwise it checks every 15 minutes while the app is open.
@@ -51,14 +58,11 @@ same tools, same team, same approval rules. The answer comes back where you aske
 in channels). A DM is one ongoing conversation; each channel thread is its own. Every one also
 shows in the app's conversation list, titled *Slack · …*, with what Gabe did.
 
-1. Do steps 1 to 3 above (the manifest includes the bot).
-2. In the Slack app: *Basic Information → App-Level Tokens*, generate one with the
-   `connections:write` scope (the **app token**, `xapp-…`). *Install App* gives the **bot token**
-   (`xoxb-…`). Paste both under Settings → Connections → Slack → **Gabe in Slack**. They're
-   Gabe's own (`SLACK_ASSISTANT_BOT_TOKEN` / `SLACK_ASSISTANT_APP_TOKEN`), never the FAQ bot's.
-3. Turn **Talk to Gabe** on and list the **people** who may use it, by Slack member ID (a person's
+1. Do the setup above (the manifest includes the bot). The bot and app tokens are Gabe's own
+   (`SLACK_ASSISTANT_BOT_TOKEN` / `SLACK_ASSISTANT_APP_TOKEN`), never the FAQ bot's.
+2. Turn **Talk to Gabe** on and list the **people** who may use it, by Slack member ID (a person's
    profile → ⋯ → *Copy member ID*). The owner of the user token is always included.
-4. Invite Gabe to any channel you want to @mention it in (`/invite @Gabe`).
+3. Invite Gabe to any channel you want to @mention it in (`/invite @Gabe`).
 
 - Gabe acts with your connections (your email, calendar, Slack), so only the people listed are
   heard. Anyone else gets a short no. Customers go to the FAQ bot, which is a different bot.
@@ -69,6 +73,21 @@ shows in the app's conversation list, titled *Slack · …*, with what Gabe did.
 - It runs while the Gabe app is open (`gabe slack` on its own runs only the FAQ bot).
 - Gabe reacts 👀 when it picks a message up (needs `reactions:write`: reinstall an app made from
   an older manifest).
+
+### Approve from Slack
+
+With **Approvals in Slack** on (the default), Gabe's app sends you a DM for each approval that
+starts waiting, with the whole action (who it's to, the subject and text of an email, the
+meeting and guests) and **Approve** / **Say no** buttons. It's the same as deciding in the app.
+
+- Only you (the owner of the user token) can decide: anyone else's press is refused and
+  changes nothing, even on a forwarded message.
+- Deciding in the app updates the Slack message, and a press on something already decided
+  just says so. Questions aren't sent: they need a typed answer in the app.
+- The buttons need *Interactivity* on in the Slack app. The manifest has it; for an app made
+  earlier, turn on *Interactivity & Shortcuts* or paste the current manifest over the app's.
+- It needs Gabe's app connected (bot and app tokens) and your user token, so Gabe knows who
+  you are in Slack.
 
 ### Moving off a shared app
 
@@ -97,6 +116,7 @@ integrations:
         channels: []             # empty: any channel Gabe is in (when @mentioned)
         share: |                 # what Gabe may share in Slack (Settings → What Gabe can share)
           Meeting times and who's attending. Not email contents or pay.
+        approvals: true          # DM you each waiting approval with Approve / Say no
       # user_token: "${ACME_SLACK_USER_TOKEN}"   # instead of SLACK_USER_TOKEN / the keychain
 policy:
   tools:

@@ -425,7 +425,7 @@ def test_replying_to_a_deleted_message_says_so_and_forgets_it(tmp_path, monkeypa
         return {"ok": True, "ts": "99.3"}
     gabe_bot.chat_postMessage = post
     monkeypatch.setattr(slack_integration, "make_bot", lambda token: gabe_bot)
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    monkeypatch.setenv("SLACK_ASSISTANT_BOT_TOKEN", "xoxb-test")  # Gabe's own app sends
     reg = ToolRegistry()
     load_integrations(cfg, reg)
     reg.get("slack_messages").run({})  # reads Slack into the log
