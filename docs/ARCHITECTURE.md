@@ -110,7 +110,8 @@ goes whole into a cached system prompt, a large one is searched first by a plugg
 (`search.py`, BM25 by default), and the model returns JSON (an answer from the entries, or
 `not_covered` / `not_a_question`); unreadable output is never posted. The Slack front end
 (`slack.py`) uses Socket Mode, so it needs no public URL; `SlackService` keeps it connected
-inside the app and follows settings and token changes. Posting is the `reply_on_slack` tool
+inside the app (or alone, under `gabe slack`) and follows settings and token changes. It has its
+own Slack app and tokens (`SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN`) and answers as itself. Posting is the `reply_on_slack` tool
 (external), decided by `Policy` like any other: "ask" goes through the app's approval queue.
 Questions and outcomes go to `data/faq/questions.jsonl`; answers to the audit log; tokens to
 the usage log as task `faq`. Misses feed back into the FAQ (`learn.py`): a person's answer from
@@ -120,7 +121,7 @@ thread the bot gave up on is noted for review instead of being answered. Both ar
 `data/faq/followups.json` by question id, since the questions log is append-only.
 
 **Watching the user's Slack.** `gabe/slack_watch.py`, separate from the FAQ bot: it reads Slack
-*as the user* (a user token, `xoxp-`, scopes in `USER_SCOPES`, added to the same app manifest).
+*as the user* (a user token, `xoxp-`, scopes in `USER_SCOPES`, from Gabe's own Slack app below).
 `SlackWatchService.tick()` runs every 30 s in the app and scans every `every_minutes`: per
 conversation it reads history since its own cursor (DMs and group DMs, plus listed channels;
 busy conversations first, at most 40 reads a scan, quiet DMs take turns), logs person messages
@@ -130,8 +131,18 @@ which messages hold work for the user (asked of them, or promised by them). Each
 ("ask" queues it in Approvals). A module lock stops the brief and the watcher reading the same
 messages twice. The brief catches up first and gets the last 24 h as a `<slack>` block; the
 `slack` integration gives agents `slack_messages`, `read_slack_thread` and
-`send_slack_message` (external, `ask_first`; posted by the Gabe app's bot token, not the user's,
-opening the bot's own DM with a person and joining public channels as needed).
+`send_slack_message` (external, `ask_first`; posted by the Gabe app's bot token, not the user's
+or the FAQ bot's, opening the bot's own DM with a person and joining public channels as needed).
+
+**Two Slack services.** The FAQ bot and Gabe in Slack (`gabe/slack_chat.py`) are separate Slack
+apps, each with its own tokens, Socket Mode connection, settings, start/stop and status. They
+can't share one app: Slack gives each event to only one of an app's connections. Both build on
+`gabe/slack_socket.py` (`SlackBot` for identity and lookups, `SocketService` for the
+connection). `SlackChatService` connects with `SLACK_ASSISTANT_BOT_TOKEN` /
+`SLACK_ASSISTANT_APP_TOKEN` when talking to Gabe is on or the user token is set: people the user
+lists DM or @mention it and it works for the user, and the user's message events (the same
+app's `user_events`) arrive there and poke the watcher. `create_app` starts each on its own
+thread; either runs with the other off.
 
 **Standing duties.** A recurring job can carry a `member`: its runs happen in a conversation
 with that team member (`build_gabe(member=...)`), under its own freedom level, instead of Gabe.
@@ -152,7 +163,7 @@ Done: Gmail access (search, read, draft, send), daily briefing (`gabe brief`, `g
 2. **Slack integration**: done: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)) and watching
    the user's own Slack ([SLACK.md](SLACK.md)), and talking to Gabe in DMs and channels
    (`gabe/slack_chat.py`: each Slack conversation runs as an app conversation, answers posted
-   back, on the FAQ bot's Socket Mode connection). Next: thread replies and mentions outside
+   back, on Gabe's own Slack app and connection). Next: thread replies and mentions outside
    watched channels (needs search or user events), approve actions with Slack buttons, post the
    daily brief to a channel.
 3. More connectors. Done: MCP client (`gabe/integrations/mcp.py`), so any MCP server

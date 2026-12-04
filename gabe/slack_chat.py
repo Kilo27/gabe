@@ -1,9 +1,10 @@
-"""Talking to Gabe in Slack: people DM it or @mention it, and Gabe answers as chief of staff.
+"""Gabe in Slack: people DM it or @mention it, and Gabe answers as the user's chief of staff.
 
-This rides on the FAQ bot's Slack app and Socket Mode connection (gabe/faq/slack.py), but is
-a different thing: the FAQ bot answers customers from documents; here the people Gabe works for
-give it work. Only the people listed (and the owner of the connected user token) are heard;
-everyone else falls through to the FAQ bot, if it's on, or gets a short no.
+This is its own Slack app and Socket Mode connection (`SlackChatService`), separate from the FAQ
+bot (gabe/faq/slack.py), which answers customers from documents as itself. Here Gabe works for the
+user, with their connections, so only the people listed (and the owner of the user token) are
+heard; anyone else gets a short no. The user token (gabe/slack_watch.py) comes from this same
+app, and the user's message events arrive over this connection, so new messages are read at once.
 
 Each Slack conversation is a conversation in the app (a DM is one conversation; a channel
 thread is one conversation), so it shows up there with its activity, runs under the same
@@ -21,25 +22,33 @@ Settings (gabe.yaml), next to the user's own Slack:
             channels: []         # empty: any channel Gabe is in (when @mentioned)
             share: |             # what Gabe may share in Slack; empty: no limit beyond its judgement
               Meeting times and who's attending. Not email contents or anything about pay.
+          # bot_token: "${ACME_GABE_BOT_TOKEN}"   # instead of SLACK_ASSISTANT_BOT_TOKEN / the keychain
+          # app_token: "${ACME_GABE_APP_TOKEN}"   # instead of SLACK_ASSISTANT_APP_TOKEN
 
-Tokens are the FAQ bot's: SLACK_BOT_TOKEN / SLACK_APP_TOKEN (the app keeps them in the keychain).
+Tokens are this app's own: SLACK_ASSISTANT_BOT_TOKEN / SLACK_ASSISTANT_APP_TOKEN (the desktop app
+keeps them in the keychain). They are never the FAQ bot's.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from gabe.config import Config
 from gabe.integrations._store import JsonStore
+from gabe.slack_socket import SlackBot, SocketService, ok
 
 log = logging.getLogger("gabe.slack_chat")
 
 INTEGRATION = "slack"  # the user's own Slack integration holds the chat settings
+BOT_TOKEN_ENV = "SLACK_ASSISTANT_BOT_TOKEN"
+APP_TOKEN_ENV = "SLACK_ASSISTANT_APP_TOKEN"
 _PERSON_SUBTYPES = {None, "thread_broadcast", "file_share"}
 
 NOT_ALLOWED = "Sorry, I only take requests from the people I work for."
@@ -93,6 +102,43 @@ class ChatSettings:
         return {"enabled": self.enabled, "people": self.people, "channels": self.channels, "share": self.share}
 
 
+def _expand(value: Any) -> str:
+    return re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), ""), str(value or ""))
+
+
+def assistant_tokens(cfg: Config) -> tuple[str, str]:
+    """Gabe's own Slack app tokens (bot, app): `bot_token` / `app_token` in the slack integration's
+    settings, else SLACK_ASSISTANT_BOT_TOKEN / SLACK_ASSISTANT_APP_TOKEN."""
+    spec = next((i for i in cfg.integrations if i.name == INTEGRATION), None)
+    raw = (spec.settings or {}) if spec else {}
+    return (_expand(raw.get("bot_token")) or os.environ.get(BOT_TOKEN_ENV, ""),
+            _expand(raw.get("app_token")) or os.environ.get(APP_TOKEN_ENV, ""))
+
+
+def manifest(name: str) -> dict[str, Any]:
+    """Gabe's Slack app: a bot people talk to, and the user scopes and events for the user's own Slack."""
+    from gabe.slack_watch import USER_EVENTS, USER_SCOPES
+
+    return {
+        "display_information": {"name": name, "description": "Your chief of staff, in Slack."},
+        "features": {"bot_user": {"display_name": name, "always_online": True},
+                     "app_home": {"messages_tab_enabled": True, "messages_tab_read_only_enabled": False}},
+        "oauth_config": {"scopes": {
+            "bot": ["app_mentions:read", "channels:history", "channels:join", "channels:read", "groups:history",
+                    "groups:read", "im:history", "im:read", "im:write", "mpim:history", "chat:write",
+                    "reactions:write", "users:read"],
+            "user": list(USER_SCOPES),
+        }},
+        "settings": {
+            "event_subscriptions": {"bot_events": ["message.channels", "message.groups", "message.im", "message.mpim"],
+                                    "user_events": list(USER_EVENTS)},
+            "interactivity": {"is_enabled": False},
+            "socket_mode_enabled": True,
+            "token_rotation_enabled": False,
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # Markdown -> Slack mrkdwn
 
@@ -138,16 +184,15 @@ class ChatRequest:
 
 class SlackChat:
     """Decides which Slack messages are for Gabe-the-chief-of-staff and hands them to `start`.
-    `slack` is the connected SlackFaqBot (for the client, identity and people lookups)."""
+    `slack` is Gabe's connected SlackBot (for the client, identity and people lookups)."""
 
     def __init__(self, load_config: Callable[[], Config], slack: Any, start: Callable[[ChatRequest], str],
-                 owner: Callable[[], str] = lambda: "", faq_on: Callable[[Config], bool] = lambda cfg: False,
+                 owner: Callable[[], str] = lambda: "",
                  known_thread: Callable[[str], bool] = lambda key: False) -> None:
         self.load_config = load_config
         self.slack = slack
         self.start = start
         self.owner = owner
-        self.faq_on = faq_on
         self.known_thread = known_thread
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.Lock()
@@ -180,7 +225,7 @@ class SlackChat:
         return uid in s.people or (bool(uid) and uid == self.owner())
 
     def handle(self, event: dict[str, Any]) -> str | None:
-        """What happened to a message event, or None when it isn't for chat (the FAQ bot may take it)."""
+        """What happened to a message event, or None when it isn't for Gabe."""
         if event.get("type") not in ("message", "app_mention"):
             return None
         if event.get("subtype") not in _PERSON_SUBTYPES or event.get("bot_id"):
@@ -202,8 +247,8 @@ class SlackChat:
         if not dm and s.channels and channel not in {self.slack.channel_id(c) for c in s.channels}:
             return None
         if not self.allowed(s, uid):
-            if self.faq_on(cfg) or ours and not mentioned:
-                return None  # a customer for the FAQ bot, or someone else chatting in the thread
+            if ours and not mentioned:
+                return None  # someone else chatting in the thread
             if not self._first_time(f"{channel}:{ts}"):
                 return "duplicate"
             self._post(channel, thread_ts or (None if dm else ts), NOT_ALLOWED)
@@ -313,3 +358,75 @@ class ChatBridge:
             web.chat_postMessage(channel=channel, thread_ts=thread_ts, text=text, unfurl_links=False, unfurl_media=False)
         except Exception as e:
             log.warning("couldn't post in Slack: %s", e)
+
+
+# ---------------------------------------------------------------------------
+# The connection
+
+
+def chat_on(cfg: Config) -> bool:
+    return ChatSettings.from_config(cfg).enabled
+
+
+class SlackChatService(SocketService):
+    """Keeps Gabe's own Slack app connected while the app is open: when talking to Gabe in Slack is
+    on, or `listen` says the user's own Slack wants its message events (`on_message`). Uses only
+    Gabe's tokens (`assistant_tokens`), never the FAQ bot's. `chat` makes the SlackChat for the
+    connected bot."""
+
+    NAME = "Gabe in Slack"
+
+    def __init__(self, load_config: Callable[[], Config], *, chat: Callable[[SlackBot], Any] | None = None,
+                 on_message: Callable[[dict[str, Any]], None] | None = None,
+                 listen: Callable[[Config], bool] | None = None) -> None:
+        super().__init__(load_config)
+        self.chat_factory = chat
+        self.on_message = on_message
+        self.listen = listen or (lambda cfg: False)
+        self._chat: Any = None
+        self._sees: dict[str, tuple[bool, float]] = {}
+
+    def wanted(self, cfg: Config) -> bool:
+        return (self.chat_factory is not None and chat_on(cfg)) or (self.on_message is not None and self.listen(cfg))
+
+    def tokens(self, cfg: Config) -> tuple[str, str]:
+        return assistant_tokens(cfg)
+
+    def on_connect(self, bot: SlackBot) -> None:
+        self._sees = {}
+        self._chat = self.chat_factory(bot) if self.chat_factory else None
+
+    def received(self, payload: dict[str, Any], event: dict[str, Any]) -> None:
+        # Every message event, the user's own included: the watcher reads that conversation at once.
+        if self.on_message is not None and event.get("type") == "message":
+            self.on_message(event)
+
+    def dispatch(self, bot: SlackBot, payload: dict[str, Any], event: dict[str, Any]) -> Any:
+        """Events the bot can see go to chat. One the app got only as the user (a DM between two
+        people, say) stays out of it."""
+        if self._chat is None:
+            return None
+        auths = payload.get("authorizations")
+        if not auths or any(a.get("is_bot") for a in auths) or self._bot_sees(bot, event.get("channel", "")):
+            return self._chat.handle(event)
+        return "user_event"
+
+    def _bot_sees(self, bot: SlackBot, channel: str) -> bool:
+        """Whether the bot is in a conversation (Slack names one installation per event, which may
+        be the user's even where the bot is too)."""
+        if not channel:
+            return False
+        hit = self._sees.get(channel)
+        if hit and time.time() - hit[1] < 600:
+            return hit[0]
+        try:
+            c = ok(bot.web.conversations_info(channel=channel)).get("channel") or {}
+            sees = bool(c.get("is_member") or c.get("is_im"))
+        except Exception:
+            sees = False  # channel_not_found: a conversation the bot isn't in
+        self._sees[channel] = (sees, time.time())
+        return sees
+
+    def _stop(self) -> None:
+        super()._stop()
+        self._chat = None

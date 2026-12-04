@@ -157,7 +157,7 @@ function Chat({ d }: { d: SlackWatch }) {
   );
   return (
     <>
-      {d.chat.enabled && <BotStatus d={d} />}
+      <BotStatus d={d} />
       <form className="stack" onSubmit={(e) => {
         e.preventDefault();
         const body: Record<string, string> = {};

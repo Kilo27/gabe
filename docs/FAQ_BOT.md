@@ -1,8 +1,12 @@
 # FAQ bot (Slack)
 
-Gabe reads the questions customers post in Slack and answers the ones your FAQ covers,
+The FAQ bot reads the questions customers post in Slack and answers the ones your FAQ covers,
 in a thread under the question. It answers only from the FAQ documents you upload: no
 guessing. What it can't answer goes to your team.
+
+It's its own Slack app, with its own tokens, connection and settings, and it answers as itself.
+[Gabe in Slack](SLACK.md), where people you list talk to Gabe and Gabe works for you, is a
+separate app. Either runs without the other.
 
 ## Set it up
 
@@ -21,14 +25,15 @@ guessing. What it can't answer goes to your team.
    The files live in the config folder's `faq/`, so you can also drop them in there or edit
    them with Claude Code.
 3. **Create the Slack app**: **Copy app manifest**, then **Create Slack app** → *From an app
-   manifest*, pick your workspace and paste it. Then:
+   manifest*, pick your workspace and paste it. This is the FAQ bot's own app, not Gabe's. Then:
    - *Basic Information → App-Level Tokens*: generate one with the `connections:write` scope.
      That's the **app token** (`xapp-…`).
    - *Install App*: install to the workspace. That gives the **bot token** (`xoxb-…`).
 4. Paste both tokens into Agents → FAQ bot → Slack and switch the bot **On**. The status
    shows **Connected** with your workspace name. Tokens are kept in the keychain, never in
    `gabe.yaml`.
-5. **Invite the bot** to the channels customers ask in (`/invite @Gabe`). Customers can also
+5. **Invite the bot** to the channels customers ask in (`/invite @FAQ bot`, or whatever you
+   named it). Customers can also
    message it directly.
 
 The bot connects with Socket Mode (an outgoing connection), so no public URL or firewall
@@ -52,7 +57,7 @@ Every answer is in the Activity log.
   until someone else (a person on the team) replies there. Then it steps back.
 - It skips greetings, thanks and chatter, other bots and edited messages, and answers anyone at
   most *Replies per person per hour* times.
-- Mentioning it (`@Gabe …`) gets its attention anywhere, including in other people's threads.
+- Mentioning it (`@FAQ bot …`) gets its attention anywhere, including in other people's threads.
 
 ## When the FAQ has no answer
 
@@ -89,7 +94,7 @@ leaves the **No answer** list.
 When someone on the team answers in the bot's thread instead, the bot notes their reply and stays
 out of the thread. The question shows **Team replied**, with their reply filled in as the answer:
 check it, then **Save**. Guests and people from other workspaces never count as the team, and
-mentioning the bot (`@Gabe …`) asks it something rather than answering the customer.
+mentioning the bot (`@FAQ bot …`) asks it something rather than answering the customer.
 
 **Team answers** is `Team answers.json` in the FAQ folder, a list of `{question, answer}` items.
 It shows with your other documents; edit it in the FAQ folder or with Claude Code.
@@ -163,5 +168,6 @@ export SLACK_BOT_TOKEN=xoxb-... SLACK_APP_TOKEN=xapp-... ANTHROPIC_API_KEY=...
 gabe slack
 ```
 
-Approvals need the app, so with `gabe slack` set `reply_on_slack: allow` (it says so if you
+`gabe slack` runs only the FAQ bot; Gabe in Slack needs the app. Approvals need the app too, so
+with `gabe slack` set `reply_on_slack: allow` (it says so if you
 haven't). Run one `gabe slack` per Slack workspace, each with its own config folder.

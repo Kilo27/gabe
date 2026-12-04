@@ -3,8 +3,8 @@
 Reading uses the user token (SLACK_USER_TOKEN, or `user_token` in settings); see
 gabe/slack_watch.py, which keeps the message log these tools read and notes tasks from it.
 Without a token the reading tools say Slack isn't connected. Sending is done by the Gabe app's
-bot (SLACK_BOT_TOKEN, the same one the FAQ bot and Slack chat use), so messages come from Gabe,
-not from the user's account. It still asks first unless the company sets a rule for
+bot (SLACK_ASSISTANT_BOT_TOKEN, Gabe in Slack's own app; never the FAQ bot's), so messages come
+from Gabe, not from the user's account. It still asks first unless the company sets a rule for
 `send_slack_message` itself.
 """
 
@@ -17,8 +17,8 @@ from zoneinfo import ZoneInfo
 from gabe.tools.registry import Risk, ToolRegistry, schema
 
 
-NO_BOT = ("Gabe isn't in Slack yet: a person needs to add the Gabe app's bot and app tokens in "
-          "Settings → Connections → Slack.")
+NO_BOT = ("Gabe isn't in Slack yet: a person needs to add the Gabe app's bot token under "
+          "Settings → Connections → Gabe in Slack.")
 
 
 def make_bot(token: str) -> Any:
@@ -53,9 +53,9 @@ def setup(registry: ToolRegistry, ctx) -> None:
         return reader_box["r"]
 
     def bot() -> Any:
-        from gabe.faq.slack import bot_tokens
+        from gabe.slack_chat import assistant_tokens
 
-        token = bot_tokens(cfg)[0]
+        token = assistant_tokens(cfg)[0]
         if not token:
             raise RuntimeError(NO_BOT)
         if bot_box.get("token") != token:

@@ -222,7 +222,7 @@ function Tokens({ f }: { f: Faq }) {
   );
 }
 
-/** Which channels Gabe answers in: every one it's in, or the ones ticked here. */
+/** Which channels the FAQ bot answers in: every one it's in, or the ones ticked here. */
 function ChannelPicker({ connected, value, onChange, joined }: {
   connected: boolean; value: string[]; onChange: (v: string[]) => void; joined: Record<string, string>;
 }) {
@@ -263,7 +263,7 @@ function ChannelPicker({ connected, value, onChange, joined }: {
                     <span className="faq-q-text">{c.name}</span>
                   </label>
                   {state === "joined" ? <Chip hue="tasks" dot>Joined</Chip>
-                    : (state === "needs_invite" || (isOn(c) && !c.member)) ? <Chip hue="approvals" dot title={`Type /invite @Gabe in #${c.name}`}>Invite Gabe</Chip>
+                    : (state === "needs_invite" || (isOn(c) && !c.member)) ? <Chip hue="approvals" dot title={`Type /invite @FAQ bot in #${c.name}`}>Invite the bot</Chip>
                     : c.member ? <span className="faint">In channel</span> : null}
                 </li>
               );
