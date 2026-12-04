@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Navigate, NavLink, useParams } from "react-router-dom";
+import { Link, Navigate, NavLink, useParams } from "react-router-dom";
 import { GoogleButton } from "../components/GoogleButton";
 import { ThemeSwitch } from "../components/Shell";
-import { api, native, type Decision, type Job, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
+import { api, native, type Decision, type Faq, type Job, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
 import SlackWatchPage from "./SlackWatch";
@@ -649,8 +649,25 @@ function UpdatesTab() {
   );
 }
 
+const FAQ_STATE: Record<Faq["status"]["state"], string> = { off: "Off", missing_tokens: "Needs tokens", connecting: "Connecting", connected: "Connected", error: "Can't connect" };
+
+/** The FAQ bot is its own Slack app, set up on its own page. */
+function FaqBotSlack() {
+  const { data: f } = useQuery({ queryKey: ["faq"], queryFn: () => api.get<Faq>("/api/faq") });
+  if (!f) return null;
+  const st = f.enabled ? f.status?.state ?? "off" : "off";
+  return (
+    <Section title="FAQ bot in Slack">
+      <div className="row gap-8">
+        <span className="grow">{FAQ_STATE[st] ?? "Off"}{f.enabled && f.status?.workspace ? ` · ${f.status.workspace}` : ""}</span>
+        <Link className="btn btn-sm" to="/agents/faq">Open</Link>
+      </div>
+    </Section>
+  );
+}
+
 function ConnectionsTab({ s }: { s: Settings }) {
-  return <><Email s={s} /><Calendar s={s} /><SlackWatchPage /><Connections s={s} /></>;
+  return <><Email s={s} /><Calendar s={s} /><SlackWatchPage /><FaqBotSlack /><Connections s={s} /></>;
 }
 
 function Advanced({ s }: { s: Settings }) {

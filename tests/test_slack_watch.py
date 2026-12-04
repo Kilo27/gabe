@@ -192,7 +192,10 @@ def test_tools_read_as_the_user_and_send_as_gabe(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, "make_reader", lambda token: sw.SlackReader(web))
     gabe_bot = FakeBotSlack()
     monkeypatch.setattr(slack_integration, "make_bot", lambda token: gabe_bot)
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-faq")  # the FAQ bot's app: never used to send
+    monkeypatch.setenv("SLACK_ASSISTANT_BOT_TOKEN", "xoxb-test")
+    sent_with = []
+    monkeypatch.setattr(slack_integration, "make_bot", lambda token: sent_with.append(token) or gabe_bot)
     reg = ToolRegistry()
     load_integrations(cfg, reg)
     msgs = json.loads(reg.get("slack_messages").run({"to_me_only": True}))
@@ -211,8 +214,9 @@ def test_tools_read_as_the_user_and_send_as_gabe(tmp_path, monkeypatch):
     out = send.run({"to": "D1", "text": "Numbers attached", "thread_ts": "1.1"})  # the user's own DM with Priya
     assert "its own DM" in out and gabe_bot.posts[-1]["channel"] == "DBOT_UPRIYA" and gabe_bot.posts[-1]["thread_ts"] is None
     assert web.posts == []  # nothing goes out from the user's account
+    assert set(sent_with) == {"xoxb-test"}
 
-    monkeypatch.delenv("SLACK_BOT_TOKEN")
+    monkeypatch.delenv("SLACK_ASSISTANT_BOT_TOKEN")
     with pytest.raises(RuntimeError, match="Gabe isn't in Slack yet"):
         send.run({"to": "Priya", "text": "hi"})
 

@@ -7,6 +7,10 @@ it (channels it has been added to, and direct messages):
     filter (bots, staff, channels, rate limit) -> FaqResponder -> policy -> post in thread
                                                                └ no answer -> escalate
 
+The FAQ bot has its own Slack app, tokens and connection (SLACK_BOT_TOKEN / SLACK_APP_TOKEN). It
+answers as itself, and knows nothing of the user's own Slack or of Gabe in Slack
+(gabe/slack_chat.py), which is a separate app.
+
 Posting a reply is the `reply_on_slack` action, gated by the company's approval rules like
 any other: on "ask" each drafted answer waits on the Approvals screen; on "allow" it goes
 straight out. Every question and what happened to it goes to data/faq/questions.jsonl.
@@ -21,7 +25,6 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +38,7 @@ from gabe.faq.settings import FaqSettings, SlackSettings
 from gabe.integrations._store import JsonStore
 from gabe.policy import Approver, Decision, Policy, deny_all
 from gabe.providers import Provider
+from gabe.slack_socket import SlackBot, SocketService, ok as _ok
 from gabe.tools.registry import Risk, Tool, schema
 from gabe.usage import UsageLog
 
@@ -58,13 +62,14 @@ REPLY_TOOL = Tool(
 # Message subtypes that are still a person writing something.
 _PERSON_SUBTYPES = {None, "thread_broadcast", "file_share"}
 
+# The FAQ bot's own Slack app: a bot only, no user scopes.
 MANIFEST = {
-    "display_information": {"name": "Gabe", "description": "Your chief of staff, in Slack."},
-    "features": {"bot_user": {"display_name": "Gabe", "always_online": True},
+    "display_information": {"name": "FAQ bot", "description": "Answers questions from the company FAQ."},
+    "features": {"bot_user": {"display_name": "FAQ bot", "always_online": True},
                  "app_home": {"messages_tab_enabled": True, "messages_tab_read_only_enabled": False}},
     "oauth_config": {"scopes": {"bot": [
         "app_mentions:read", "channels:history", "channels:join", "channels:read", "groups:history", "groups:read",
-        "im:history", "im:read", "im:write", "mpim:history", "chat:write", "reactions:write", "users:read",
+        "im:history", "im:read", "mpim:history", "chat:write", "users:read",
     ]}},
     "settings": {
         "event_subscriptions": {"bot_events": ["message.channels", "message.groups", "message.im", "message.mpim"]},
@@ -116,7 +121,7 @@ def question_log(cfg: Config) -> QuestionLog:
 
 
 _SLACK_ERRORS = {
-    "not_in_channel": "Gabe isn't in that channel any more.",
+    "not_in_channel": "The FAQ bot isn't in that channel any more.",
     "channel_not_found": "That channel doesn't exist any more.",
     "is_archived": "That channel is archived.",
     "invalid_auth": "Slack didn't accept a token.",
@@ -133,12 +138,7 @@ def slack_error(e: Exception) -> str:
     return _SLACK_ERRORS.get(code, f"Slack said {code}." if code else "Slack didn't respond.")
 
 
-def _ok(resp: Any) -> dict[str, Any]:
-    """A Slack API response as a dict (slack_sdk returns SlackResponse objects)."""
-    return resp.data if hasattr(resp, "data") else dict(resp)
-
-
-class SlackFaqBot:
+class SlackFaqBot(SlackBot):
     """Handles one Slack workspace's message events. `web` is a slack_sdk WebClient (or
     anything with the same methods); `handle(event)` is called once per event."""
 
@@ -146,120 +146,13 @@ class SlackFaqBot:
                  provider_factory: Callable[[Config], Provider] | None = None,
                  approver: Approver = deny_all,
                  on_usage: Callable[[dict[str, Any]], None] | None = None) -> None:
+        super().__init__(web)
         self.load_config = load_config
-        self.web = web
         self.provider_factory = provider_factory or (lambda cfg: cfg.make_provider())
         self.approver = approver
         self.on_usage = on_usage or (lambda u: None)
-        ident = _ok(web.auth_test())
-        self.bot_user_id: str = ident.get("user_id", "")
-        self.bot_id: str = ident.get("bot_id", "")
-        self.team_id: str = ident.get("team_id", "")
-        self.workspace: str = ident.get("team", "")
         self._seen: OrderedDict[str, None] = OrderedDict()
-        self._users: dict[str, dict[str, Any]] = {}
-        self._channels: dict[str, str] = {}  # name -> id
-        self._channel_names: dict[str, str] = {}  # id -> name
-        self._channels_at = 0.0
         self._asked: dict[str, deque] = defaultdict(deque)
-        self._lock = threading.Lock()
-
-    # -- lookups ------------------------------------------------------------------
-
-    def _load_channels(self) -> None:
-        if time.time() - self._channels_at < 300:
-            return
-        names, cursor = {}, None
-        try:
-            while True:
-                r = _ok(self.web.conversations_list(types="public_channel,private_channel", limit=1000,
-                                                     exclude_archived=True, cursor=cursor))
-                for c in r.get("channels", []):
-                    names[c["name"]] = c["id"]
-                cursor = (r.get("response_metadata") or {}).get("next_cursor")
-                if not cursor:
-                    break
-        except Exception as e:
-            log.warning("couldn't list Slack channels: %s", e)
-        with self._lock:
-            if names:
-                self._channels = names
-                self._channel_names = {v: k for k, v in names.items()}
-            self._channels_at = time.time()
-
-    def channels(self) -> list[dict[str, Any]]:
-        """Every channel the bot can see: public ones, and private ones it has been added to."""
-        out, cursor = [], None
-        while True:
-            r = _ok(self.web.conversations_list(types="public_channel,private_channel", limit=1000,
-                                                 exclude_archived=True, cursor=cursor))
-            for c in r.get("channels", []):
-                out.append({"id": c["id"], "name": c.get("name", c["id"]), "private": bool(c.get("is_private")),
-                            "member": bool(c.get("is_member")), "members": c.get("num_members")})
-            cursor = (r.get("response_metadata") or {}).get("next_cursor")
-            if not cursor:
-                break
-        with self._lock:
-            self._channels = {c["name"]: c["id"] for c in out}
-            self._channel_names = {c["id"]: c["name"] for c in out}
-            self._channels_at = time.time()
-        return sorted(out, key=lambda c: c["name"])
-
-    def join(self, refs: list[str]) -> dict[str, str]:
-        """Join each channel the bot isn't in yet, so it sees the questions there. Private
-        channels (and workspaces where the app can't join by itself) need an /invite."""
-        known = {c["id"]: c for c in self.channels()}
-        out = {}
-        for ref in refs:
-            cid = self.channel_id(ref)
-            c = known.get(cid)
-            if c is None:
-                out[ref] = "not_found"
-            elif c["member"]:
-                out[cid] = "member"
-            elif c["private"]:
-                out[cid] = "needs_invite"
-            else:
-                try:
-                    self.web.conversations_join(channel=cid)
-                    out[cid] = "joined"
-                except Exception as e:
-                    log.info("couldn't join %s: %s", cid, e)
-                    out[cid] = "needs_invite"
-        return out
-
-    def channel_id(self, ref: str) -> str:
-        """A channel given as an id (C0123) or a name (#help, help)."""
-        ref = ref.strip()
-        if re.fullmatch(r"[CGD][A-Z0-9]{6,}", ref):
-            return ref
-        self._load_channels()
-        return self._channels.get(ref.lstrip("#").lower(), ref)
-
-    def channel_name(self, cid: str, channel_type: str = "") -> str:
-        if channel_type == "im":
-            return "direct message"
-        self._load_channels()
-        name = self._channel_names.get(cid)
-        return f"#{name}" if name else cid
-
-    def user(self, uid: str) -> dict[str, Any]:
-        if uid not in self._users:
-            info: dict[str, Any] = {"name": uid, "external": False}
-            try:
-                u = _ok(self.web.users_info(user=uid)).get("user") or {}
-                profile = u.get("profile") or {}
-                info = {
-                    "name": profile.get("display_name") or u.get("real_name") or u.get("name") or uid,
-                    "external": bool(u.get("is_restricted") or u.get("is_ultra_restricted") or u.get("is_stranger")
-                                     or (u.get("team_id") and self.team_id and u["team_id"] != self.team_id)),
-                    "bot": bool(u.get("is_bot")),
-                }
-            except Exception as e:  # people from other workspaces may not be visible: treat as outside
-                log.info("users.info failed for %s: %s", uid, e)
-                info["external"] = True
-            self._users[uid] = info
-        return self._users[uid]
 
     # -- the pipeline -----------------------------------------------------------------
 
@@ -497,8 +390,8 @@ class SlackFaqBot:
         return told
 
 
-def bot_tokens(cfg: Config) -> tuple[str, str]:
-    """The Slack app's bot and app tokens: the FAQ bot's settings, else SLACK_BOT_TOKEN / SLACK_APP_TOKEN."""
+def faq_tokens(cfg: Config) -> tuple[str, str]:
+    """The FAQ bot's Slack app tokens: its settings, else SLACK_BOT_TOKEN / SLACK_APP_TOKEN."""
     s = FaqSettings.from_config(cfg)
     sl = s.slack if s else SlackSettings.from_dict({})
     return sl.bot_token, sl.app_token
@@ -509,176 +402,33 @@ def faq_on(cfg: Config) -> bool:
     return bool(s and s.slack.enabled)
 
 
-class SlackService:
-    """Keeps the bot connected while Gabe runs: connects when the FAQ bot or Slack chat is turned
-    on and both tokens are there, reconnects when they change, disconnects when both are off.
-    With `chat` (bot -> SlackChat), each message goes to chat first and to the FAQ bot if chat
-    doesn't take it. With `on_message` (and `listen` true), every message event goes there too,
-    including the ones the app gets as the user (its user events) rather than as the bot."""
+class SlackService(SocketService):
+    """Keeps the FAQ bot connected while Gabe runs (or `gabe slack`): connects when it's turned on
+    and both of its tokens are there, reconnects when they change, disconnects when it's off."""
 
-    RETRY_AFTER = 60
+    NAME = "FAQ bot"
 
     def __init__(self, load_config: Callable[[], Config], *, approver: Approver = deny_all,
                  on_usage: Callable[[dict[str, Any]], None] | None = None,
-                 provider_factory: Callable[[Config], Provider] | None = None,
-                 chat: Callable[["SlackFaqBot"], Any] | None = None,
-                 on_message: Callable[[dict[str, Any]], None] | None = None,
-                 listen: Callable[[Config], bool] | None = None) -> None:
-        self.load_config = load_config
-        self.on_message = on_message
-        self.listen = listen or (lambda cfg: False)
-        self._sees: dict[str, tuple[bool, float]] = {}
+                 provider_factory: Callable[[Config], Provider] | None = None) -> None:
+        super().__init__(load_config)
         self.approver = approver
         self.on_usage = on_usage
         self.provider_factory = provider_factory
-        self.chat_factory = chat
-        self._client = None
-        self._bot: SlackFaqBot | None = None
-        self._chat = None
-        self._pool: ThreadPoolExecutor | None = None
-        self._sig: tuple | None = None
-        self._failed: tuple[tuple, float] | None = None
-        self._state: dict[str, Any] = {"state": "off"}
-        self._lock = threading.Lock()
 
-    def status(self) -> dict[str, Any]:
-        out = dict(self._state)
-        if out.get("state") == "connected" and self._client is not None and not self._client.is_connected():
-            out["state"] = "connecting"
-        return out
+    def wanted(self, cfg: Config) -> bool:
+        return faq_on(cfg)
 
-    def sync(self) -> None:
-        with self._lock:
-            try:
-                cfg = self.load_config()
-                on = faq_on(cfg) or (self.chat_factory is not None and _chat_on(cfg)) or \
-                    (self.on_message is not None and self.listen(cfg))
-                bot_token, app_token = bot_tokens(cfg)
-            except Exception as e:
-                self._state = {"state": "error", "error": f"{e}"}
-                return
-            if not on:
-                self._stop()
-                self._state = {"state": "off"}
-                return
-            if not (bot_token and app_token):
-                self._stop()
-                self._state = {"state": "missing_tokens", "bot_token": bool(bot_token), "app_token": bool(app_token)}
-                return
-            sig = (bot_token, app_token)
-            if sig == self._sig and self._client is not None:
-                return
-            if self._failed and self._failed[0] == sig and time.time() - self._failed[1] < self.RETRY_AFTER:
-                return
-            self._stop()
-            self._start(sig)
+    def tokens(self, cfg: Config) -> tuple[str, str]:
+        return faq_tokens(cfg)
 
-    def _start(self, sig: tuple) -> None:
-        try:
-            from slack_sdk import WebClient
-            from slack_sdk.socket_mode import SocketModeClient
-            from slack_sdk.socket_mode.response import SocketModeResponse
-        except ImportError:
-            self._state = {"state": "error", "error": "The Slack package isn't installed (pip install 'gabe[slack]')."}
-            self._failed = (sig, time.time())
-            return
-        self._state = {"state": "connecting"}
-        try:
-            web = WebClient(token=sig[0])
-            bot = SlackFaqBot(self.load_config, web, approver=self.approver, on_usage=self.on_usage,
-                              provider_factory=self.provider_factory)
-            chat = self.chat_factory(bot) if self.chat_factory else None
-            client = SocketModeClient(app_token=sig[1], web_client=web, auto_reconnect_enabled=True)
-            pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="slack-faq")
+    def make_bot(self, web: Any) -> SlackFaqBot:
+        return SlackFaqBot(self.load_config, web, approver=self.approver, on_usage=self.on_usage,
+                           provider_factory=self.provider_factory)
 
-            def on_request(c, req):
-                c.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id))  # ack within 3 s
-                if req.type == "events_api":
-                    payload = req.payload or {}
-                    event = payload.get("event") or {}
-                    if self.on_message is not None and event.get("type") == "message":
-                        try:
-                            self.on_message(event)
-                        except Exception:
-                            log.exception("Slack message listener failed")
-                    pool.submit(self._route, bot, payload, event, chat)
-
-            client.socket_mode_request_listeners.append(on_request)
-            client.connect()
-        except Exception as e:
-            msg = str(e)
-            m = re.search(r"'error': '([a-z_]+)'", msg)
-            friendly = {"invalid_auth": "Slack didn't accept a token.", "not_authed": "Slack didn't accept a token.",
-                        "account_inactive": "That Slack app has been removed."}.get(m.group(1) if m else "", msg)
-            self._state = {"state": "error", "error": friendly}
-            self._failed = (sig, time.time())
-            log.warning("Slack FAQ bot couldn't connect: %s", msg)
-            return
-        self._client, self._bot, self._chat, self._pool, self._sig, self._failed = client, bot, chat, pool, sig, None
-        self._state = {"state": "connected", "workspace": bot.workspace, "bot_user": bot.bot_user_id}
-        log.info("Slack FAQ bot connected to %s", bot.workspace)
-
-    def _route(self, bot: SlackFaqBot, payload: dict[str, Any], event: dict[str, Any], chat: Any) -> None:
-        """Events the bot can see go to chat and the FAQ bot. One the app got only as the user
-        (a DM between two people, say) stays out of them."""
-        auths = payload.get("authorizations")
-        if not auths or any(a.get("is_bot") for a in auths) or self._bot_sees(bot, event.get("channel", "")):
-            self._safe_handle(bot, event, chat)
-
-    def _bot_sees(self, bot: SlackFaqBot, channel: str) -> bool:
-        """Whether the bot is in a conversation (Slack names one installation per event, which may
-        be the user's even where the bot is too)."""
-        if not channel:
-            return False
-        hit = self._sees.get(channel)
-        if hit and time.time() - hit[1] < 600:
-            return hit[0]
-        try:
-            c = _ok(bot.web.conversations_info(channel=channel)).get("channel") or {}
-            sees = bool(c.get("is_member") or c.get("is_im"))
-        except Exception:
-            sees = False  # channel_not_found: a conversation the bot isn't in
-        self._sees[channel] = (sees, time.time())
-        return sees
-
-    @staticmethod
-    def _safe_handle(bot: SlackFaqBot, event: dict[str, Any], chat: Any = None) -> None:
-        try:
-            outcome = chat.handle(event) if chat is not None else None
-            if outcome is None:
-                outcome = bot.handle(event)
-            log.debug("slack event %s -> %s", event.get("ts"), outcome)
-        except Exception:
-            log.exception("Slack FAQ bot failed on an event")
-
-    def _stop(self) -> None:
-        if self._client is not None:
-            try:
-                self._client.close()
-            except Exception:
-                pass
-        if self._pool is not None:
-            self._pool.shutdown(wait=False)
-        self._client = self._bot = self._chat = self._pool = None
-        self._sig = None
+    def dispatch(self, bot: SlackFaqBot, payload: dict[str, Any], event: dict[str, Any]) -> str:  # type: ignore[override]
+        return bot.handle(event)
 
     def bot(self) -> SlackFaqBot:
         """The connected bot, for listing and joining channels."""
-        if self._bot is None:
-            raise RuntimeError("Slack isn't connected.")
-        return self._bot
-
-    def web(self) -> Any:
-        """The connected Slack client, or None."""
-        return self._bot.web if self._bot is not None else None
-
-    def stop(self) -> None:
-        with self._lock:
-            self._stop()
-            self._state = {"state": "off"}
-
-
-def _chat_on(cfg: Config) -> bool:
-    from gabe.slack_chat import ChatSettings
-
-    return ChatSettings.from_config(cfg).enabled
+        return super().bot()

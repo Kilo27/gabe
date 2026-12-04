@@ -375,23 +375,21 @@ def test_service_connects_acks_and_hands_events_to_the_bot(slack_cfg, monkeypatc
         time.sleep(0.02)
     assert web.posts[0]["text"] == "Email billing."
 
-    # The app's user events: every message goes to the listener; one the bot can't see (a DM
-    # between two people) stays away from the bot.
-    heard = []
-    svc.on_message = heard.append
-    posted = len(web.posts)
-    other = msg("refund?", channel="DOTHERS")
-    listener(clients[0], SimpleNamespace(envelope_id="e2", type="events_api", payload={
-        "event": other, "authorizations": [{"user_id": "UME", "is_bot": False}]}))
-    assert heard == [other]
-    time.sleep(0.3)
-    assert len(web.posts) == posted
+    # Its own tokens only: Gabe in Slack's tokens don't connect it.
+    monkeypatch.delenv("SLACK_BOT_TOKEN")
+    monkeypatch.setenv("SLACK_ASSISTANT_BOT_TOKEN", "xoxb-gabe")
+    monkeypatch.setenv("SLACK_ASSISTANT_APP_TOKEN", "xapp-gabe")
+    svc.sync()
+    assert svc.status() == {"state": "missing_tokens", "bot_token": False, "app_token": True} and clients[0].closed
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-1")
+    svc.sync()
+    assert len(clients) == 2
 
     monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-2")
     svc.sync()
-    assert clients[0].closed and len(clients) == 2
+    assert clients[1].closed and len(clients) == 3
     svc.stop()
-    assert clients[1].closed and svc.status() == {"state": "off"}
+    assert clients[2].closed and svc.status() == {"state": "off"}
 
 
 def test_lists_and_joins_channels(slack_cfg):
@@ -525,7 +523,7 @@ def test_app_answers_a_missed_question(tmp_path, slack_cfg):
     c.app.state.slack.bot = lambda: SimpleNamespace(post_answer=refuse)
     r = c.post(url, json={"question": "Gift cards in euro?", "answer": "Yes.", "reply": True, "save": True})
     assert r.status_code == 502
-    assert r.json()["detail"] == "Saved to the FAQ, but it wasn't posted. Gabe isn't in that channel any more."
+    assert r.json()["detail"] == "Saved to the FAQ, but it wasn't posted. The FAQ bot isn't in that channel any more."
 
     raw = yaml.safe_load((tmp_path / "gabe.yaml").read_text())
     raw["policy"] = {"tools": {"reply_on_slack": "deny"}}
