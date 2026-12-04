@@ -1,9 +1,11 @@
-"""The user's own Slack: read what's come in, open a thread, send a message as them.
+"""The user's own Slack: read what's come in, open a thread, send a message from Gabe.
 
-Uses the user token (SLACK_USER_TOKEN, or `user_token` in settings); see gabe/slack_watch.py,
-which keeps the message log these tools read and notes tasks from it. Without a token the
-tools say Slack isn't connected. Sending speaks as the user, so it always asks first unless the company
-sets a rule for `send_slack_message` itself.
+Reading uses the user token (SLACK_USER_TOKEN, or `user_token` in settings); see
+gabe/slack_watch.py, which keeps the message log these tools read and notes tasks from it.
+Without a token the reading tools say Slack isn't connected. Sending is done by the Gabe app's
+bot (SLACK_BOT_TOKEN, the same one the FAQ bot and Slack chat use), so messages come from Gabe,
+not from the user's account. It still asks first unless the company sets a rule for
+`send_slack_message` itself.
 """
 
 from __future__ import annotations
@@ -15,6 +17,24 @@ from zoneinfo import ZoneInfo
 from gabe.tools.registry import Risk, ToolRegistry, schema
 
 
+NO_BOT = ("Gabe isn't in Slack yet: a person needs to add the Gabe app's bot and app tokens in "
+          "Settings → Connections → Slack.")
+
+
+def make_bot(token: str) -> Any:
+    from slack_sdk import WebClient
+
+    return WebClient(token=token)
+
+
+def _error(e: Exception) -> str:
+    resp = getattr(e, "response", None)
+    try:
+        return str(resp["error"]) if resp is not None else str(e)
+    except Exception:
+        return str(e)
+
+
 def setup(registry: ToolRegistry, ctx) -> None:
     from gabe import slack_watch as sw
 
@@ -22,6 +42,7 @@ def setup(registry: ToolRegistry, ctx) -> None:
     cfg = ctx.config
     tz = ZoneInfo(cfg.company.get("timezone") or "UTC")
     reader_box: dict[str, Any] = {}
+    bot_box: dict[str, Any] = {}
     share = str((ctx.settings.get("chat") or {}).get("share") or "").strip()
 
     def reader() -> "sw.SlackReader":
@@ -30,6 +51,40 @@ def setup(registry: ToolRegistry, ctx) -> None:
         if "r" not in reader_box:
             reader_box["r"] = sw.make_reader(settings.user_token)
         return reader_box["r"]
+
+    def bot() -> Any:
+        from gabe.faq.slack import bot_tokens
+
+        token = bot_tokens(cfg)[0]
+        if not token:
+            raise RuntimeError(NO_BOT)
+        if bot_box.get("token") != token:
+            bot_box.update(token=token, web=make_bot(token))
+        return bot_box["web"]
+
+    def channel_by_name(web: Any, name: str) -> str | None:
+        name = name.lstrip("#").lower()
+        if settings.user_token:
+            c = reader().channel_lookup().get(name)
+            if c is not None:
+                return c["id"]
+        cursor = None
+        while True:
+            r = sw._ok(web.conversations_list(types="public_channel,private_channel", limit=1000,
+                                              exclude_archived=True, cursor=cursor))
+            for c in r.get("channels", []):
+                if (c.get("name") or "").lower() == name:
+                    return c["id"]
+            cursor = (r.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                return None
+
+    def person_of_dm(channel: str) -> str | None:
+        """The other person in one of the user's own DMs, from the message log."""
+        for m in sw.recent_messages(cfg, 24 * sw.KEEP_DAYS):
+            if m["channel"] == channel and m["kind"] == "dm" and not m.get("mine") and m.get("user"):
+                return m["user"]
+        return None
 
     def fresh() -> None:
         """Catch up if the app's watcher hasn't looked in a while (e.g. running from the terminal)."""
@@ -94,9 +149,9 @@ def setup(registry: ToolRegistry, ctx) -> None:
 
     @registry.add(
         "send_slack_message",
-        "Send a Slack message as the user: to a person (their name, or a user id like U0123), a channel "
-        "('#name' or id), or as a reply in a thread (thread_ts). It's posted under the user's own name, "
-        "so write it as they would. A person approves it first."
+        "Send a Slack message from Gabe (the Gabe app in Slack, not the user's account): to a person "
+        "(their name, or a user id like U0123), a channel ('#name' or id), or as a reply in a thread "
+        "(thread_ts). Write it as Gabe, on the user's behalf. A person approves it first."
         + (f" Only share what the user allows in Slack:\n{share}" if share else ""),
         schema(
             {
@@ -111,14 +166,24 @@ def setup(registry: ToolRegistry, ctx) -> None:
         ask_first=True,
     )
     def send_slack_message(to: str, text: str, thread_ts: str = ""):
-        r = reader()
+        web = bot()
         target = to.strip()
-        channel = None
+        thread = thread_ts or None
+        note = ""
+
+        def open_dm(uid: str) -> str:
+            try:
+                return sw._ok(web.conversations_open(users=uid))["channel"]["id"]
+            except Exception as e:
+                if "missing_scope" in _error(e):
+                    raise RuntimeError("The Gabe app can't open DMs yet: reinstall it in Slack with the "
+                                       "updated manifest (it needs im:write).") from e
+                raise
+
         if target.startswith("#"):
-            c = r.channel_lookup().get(target.lstrip("#").lower())
-            if c is None:
-                raise ValueError(f"The user isn't in a channel called {target}.")
-            channel = c["id"]
+            channel = channel_by_name(web, target)
+            if channel is None:
+                raise ValueError(f"Couldn't find a channel called {target}.")
         elif target[:1] in ("C", "G", "D") and target[1:].isalnum() and target.isupper():
             channel = target
         else:
@@ -131,8 +196,36 @@ def setup(registry: ToolRegistry, ctx) -> None:
                         break
             if uid is None:
                 raise ValueError(f"Couldn't find a Slack user called '{target}'. Use their user id.")
-            channel = sw._ok(r.web.conversations_open(users=uid))["channel"]["id"]
-        resp = sw._ok(r.web.chat_postMessage(channel=channel, text=text, thread_ts=thread_ts or None,
-                                             unfurl_links=False, unfurl_media=False))
-        link = r.link(channel, resp.get("ts", "")) if resp.get("ts") else ""
-        return f"Sent{' in the thread' if thread_ts else ''}." + (f" {link}" if link else "")
+            channel = open_dm(uid)
+
+        def post() -> dict[str, Any]:
+            return sw._ok(web.chat_postMessage(channel=channel, text=text, thread_ts=thread,
+                                               unfurl_links=False, unfurl_media=False))
+
+        try:
+            resp = post()
+        except Exception as e:
+            err = _error(e)
+            if "not_in_channel" in err and channel[:1] == "C":
+                try:  # a public channel: Gabe can join it
+                    web.conversations_join(channel=channel)
+                except Exception:
+                    raise RuntimeError(f"Gabe isn't in {target}. Invite it there with /invite @Gabe.") from e
+                resp = post()
+            elif "not_in_channel" in err or "channel_not_found" in err:
+                uid = person_of_dm(channel) if channel[:1] == "D" else None
+                if uid is None:
+                    raise RuntimeError(f"Gabe isn't in {target}. Invite it there with /invite @Gabe, "
+                                       "or send it to a person instead.") from e
+                # One of the user's own DMs: Gabe writes to that person in its own DM instead.
+                channel, thread = open_dm(uid), None
+                note = " Sent from Gabe in its own DM with them, since it can't post in yours."
+                resp = post()
+            else:
+                raise
+        try:
+            link = sw._ok(web.chat_getPermalink(channel=channel, message_ts=resp["ts"])).get("permalink", "") \
+                if resp.get("ts") else ""
+        except Exception:
+            link = ""
+        return f"Sent{' in the thread' if thread else ''}." + note + (f" {link}" if link else "")

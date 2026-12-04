@@ -64,7 +64,7 @@ MANIFEST = {
                  "app_home": {"messages_tab_enabled": True, "messages_tab_read_only_enabled": False}},
     "oauth_config": {"scopes": {"bot": [
         "app_mentions:read", "channels:history", "channels:join", "channels:read", "groups:history", "groups:read",
-        "im:history", "im:read", "mpim:history", "chat:write", "reactions:write", "users:read",
+        "im:history", "im:read", "im:write", "mpim:history", "chat:write", "reactions:write", "users:read",
     ]}},
     "settings": {
         "event_subscriptions": {"bot_events": ["message.channels", "message.groups", "message.im", "message.mpim"]},

@@ -8,8 +8,9 @@ It uses that for three things:
 - **The daily brief.** The brief gets a **Slack** section: who's waiting on you, questions put to
   you, and what you promised.
 - **Bots.** Gabe and the team can read recent messages (`slack_messages`), open a thread
-  (`read_slack_thread`) and send a message as you (`send_slack_message`). Sending always asks
-  you first unless you set a rule for that exact action.
+  (`read_slack_thread`) and send a message (`send_slack_message`). Messages are sent by the Gabe
+  app, not from your account. Sending always asks you first unless you set a rule for that exact
+  action.
 
 You can also **talk to Gabe in Slack**: DM it or @mention it and it does the work, as it would
 in the app (see below).
@@ -77,7 +78,7 @@ integrations:
 policy:
   tools:
     create_task: ask             # review each task noted from Slack on the Approvals screen
-    send_slack_message: allow    # let bots reply as you without asking (not recommended)
+    send_slack_message: allow    # let Gabe send Slack messages without asking
 ```
 
 ## What it reads, and what it doesn't

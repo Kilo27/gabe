@@ -63,7 +63,7 @@ ACTIVE_DAYS = 3        # conversations with messages this recent are read on eve
 
 # Scopes the user token needs. They go in the app manifest next to the FAQ bot's.
 USER_SCOPES = ["channels:history", "channels:read", "groups:history", "groups:read", "im:history", "im:read",
-               "mpim:history", "mpim:read", "users:read", "chat:write"]
+               "mpim:history", "mpim:read", "users:read"]
 
 # The same name as the tasks integration's action, so the company's rule for it applies here.
 NOTE_TOOL = Tool(

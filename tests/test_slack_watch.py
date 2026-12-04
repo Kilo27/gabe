@@ -4,6 +4,7 @@ import sys
 import time
 from datetime import datetime
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -12,6 +13,7 @@ from gabe import schedules, slack_watch as sw
 from gabe.briefing import brief_request
 from gabe.config import load_config
 from gabe.integrations import load_integrations
+from gabe.integrations import slack as slack_integration
 from gabe.policy import Decision, Policy
 from gabe.providers.base import StepResult
 from gabe.tools.registry import ToolRegistry
@@ -67,6 +69,33 @@ class FakeUserSlack:
     def chat_postMessage(self, **kw):
         self.posts.append(kw)
         return {"ok": True, "ts": "99.1"}
+
+
+class FakeBotSlack:
+    """The Gabe app's bot: its own DMs, and only channels it has joined."""
+
+    def __init__(self):
+        self.posts: list[dict] = []
+        self.joined: list[str] = []
+
+    def conversations_open(self, users):
+        return {"channel": {"id": "DBOT_" + users}}
+
+    def conversations_join(self, channel):
+        self.joined.append(channel)
+        return {"ok": True}
+
+    def chat_postMessage(self, **kw):
+        ch = kw["channel"]
+        if ch.startswith("C") and ch not in self.joined:
+            raise RuntimeError("The request to the Slack API failed. The server responded with: {'error': 'not_in_channel'}")
+        if ch.startswith("D") and not ch.startswith("DBOT_"):
+            raise RuntimeError("The request to the Slack API failed. The server responded with: {'error': 'channel_not_found'}")
+        self.posts.append(kw)
+        return {"ok": True, "ts": "99.2"}
+
+    def chat_getPermalink(self, channel, message_ts):
+        return {"permalink": f"https://acme.slack.com/archives/{channel}/p{message_ts.replace('.', '')}"}
 
 
 def make_cfg(tmp_path, slack=None, policy=None):
@@ -156,11 +185,14 @@ def test_brief_gets_the_last_day_of_slack(tmp_path):
     assert "<slack>" not in brief_request(datetime.now().date(), None, None)
 
 
-def test_tools_read_and_send_as_the_user(tmp_path, monkeypatch):
+def test_tools_read_as_the_user_and_send_as_gabe(tmp_path, monkeypatch):
     path = make_cfg(tmp_path, slack={"note_tasks": False, "user_token": "xoxp-test"})
     cfg = load_config(path)
     web = FakeUserSlack()
     monkeypatch.setattr(sw, "make_reader", lambda token: sw.SlackReader(web))
+    gabe_bot = FakeBotSlack()
+    monkeypatch.setattr(slack_integration, "make_bot", lambda token: gabe_bot)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
     reg = ToolRegistry()
     load_integrations(cfg, reg)
     msgs = json.loads(reg.get("slack_messages").run({"to_me_only": True}))
@@ -170,12 +202,19 @@ def test_tools_read_and_send_as_the_user(tmp_path, monkeypatch):
     assert json.loads(reg.get("slack_messages").run({"person": "sam"}))[0]["text"] == "lunch?"
 
     send = reg.get("send_slack_message")
-    assert Policy.from_config({"defaults": {"external": "allow"}}).decide(send) is Decision.ASK  # speaks as the user
+    assert Policy.from_config({"defaults": {"external": "allow"}}).decide(send) is Decision.ASK
     assert Policy.from_config({"tools": {"send_slack_message": "allow"}}).decide(send) is Decision.ALLOW
     assert send.run({"to": "Priya", "text": "On it"}).startswith("Sent.")
-    assert web.posts[-1]["channel"] == "D_UPRIYA" and web.posts[-1]["text"] == "On it"
-    send.run({"to": "#leadership", "text": "Done", "thread_ts": "1.2"})
-    assert web.posts[-1]["channel"] == "C1" and web.posts[-1]["thread_ts"] == "1.2"
+    assert gabe_bot.posts[-1]["channel"] == "DBOT_UPRIYA" and gabe_bot.posts[-1]["text"] == "On it"
+    send.run({"to": "#leadership", "text": "Done", "thread_ts": "1.2"})  # Gabe joins the public channel
+    assert gabe_bot.joined == ["C1"] and gabe_bot.posts[-1]["channel"] == "C1" and gabe_bot.posts[-1]["thread_ts"] == "1.2"
+    out = send.run({"to": "D1", "text": "Numbers attached", "thread_ts": "1.1"})  # the user's own DM with Priya
+    assert "its own DM" in out and gabe_bot.posts[-1]["channel"] == "DBOT_UPRIYA" and gabe_bot.posts[-1]["thread_ts"] is None
+    assert web.posts == []  # nothing goes out from the user's account
+
+    monkeypatch.delenv("SLACK_BOT_TOKEN")
+    with pytest.raises(RuntimeError, match="Gabe isn't in Slack yet"):
+        send.run({"to": "Priya", "text": "hi"})
 
 
 def test_tools_say_when_slack_isnt_connected(tmp_path, monkeypatch):
