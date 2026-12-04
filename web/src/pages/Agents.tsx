@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { Link } from "react-router-dom";
 import { api, type Agent, type AgentsData, type Approval, type Decision, type Faq, type Proposal, type SessionSummary, type Settings, type TimelineItem } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
+import { Schedules } from "../components/Schedules";
 import { Chip, Field, Notice, PageHeader, Segmented, Sheet, SkeletonList, useToast } from "../components/ui";
 import { MODELS, MODEL_HINT, agentHue, agentLabel, modelLabel, nowText, type AgentHue } from "../lib/agents";
 import type { Area } from "../lib/areas";
@@ -432,7 +433,7 @@ function ToolPick({ all, value, onChange }: { all: string[]; value: string[]; on
   );
 }
 
-/** The five kinds of work, each switching a group of actions on or off. */
+/** The kinds of work, each switching a group of actions on or off. */
 function WorkPick({ all, value, onChange }: { all: string[]; value: string[]; onChange: (v: string[]) => void }) {
   return (
     <div className="day-picks work-picks" role="group" aria-label="Can work on">
@@ -725,6 +726,8 @@ export default function Agents() {
             </div>
             <TeamList agents={agents} levels={data.freedom_levels} onOpen={(a) => setOpenId(a.id)} />
           </section>
+
+          <Schedules />
         </div>
       )}
 
