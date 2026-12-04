@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 import time
 from datetime import datetime
 
@@ -259,3 +261,23 @@ def test_app_slack_screen(config_file, monkeypatch):
     notices = c.app.state.gabe.notices.load()["notices"]
     assert notices[-1]["title"] == "1 task from Slack"
     c.put("/api/slack/token", json={"user_token": ""})
+
+
+def test_packaged_app_uses_certifi_for_ssl(monkeypatch):
+    # The bundled OpenSSL looks for CA certs at the build machine's path; slack_sdk's urllib
+    # then fails with CERTIFICATE_VERIFY_FAILED unless SSL_CERT_FILE points at certifi.
+    import certifi
+
+    from gabe.desktop import use_bundled_certs
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    use_bundled_certs()
+    assert "SSL_CERT_FILE" not in os.environ  # running from source: leave OpenSSL alone
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    use_bundled_certs()
+    assert os.environ["SSL_CERT_FILE"] == certifi.where()
+
+    monkeypatch.setenv("SSL_CERT_FILE", "/custom.pem")
+    use_bundled_certs()
+    assert os.environ["SSL_CERT_FILE"] == "/custom.pem"

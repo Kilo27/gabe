@@ -47,6 +47,25 @@ def bundled(*parts: str) -> Path:
     return base.joinpath(*parts)
 
 
+def use_bundled_certs() -> None:
+    """Point OpenSSL at certifi's CA bundle in the packaged app.
+
+    The bundled OpenSSL looks for CA certificates at the build machine's path
+    (/Library/Frameworks/Python.framework/...), which doesn't exist on users' Macs, so
+    anything using the stdlib's default context (urllib in slack_sdk, its Socket Mode
+    websocket) fails with CERTIFICATE_VERIFY_FAILED. httpx already uses certifi.
+    """
+    if not getattr(sys, "frozen", False) or os.environ.get("SSL_CERT_FILE"):
+        return
+    try:
+        import certifi
+    except ImportError:
+        return
+    path = certifi.where()
+    if os.path.isfile(path):
+        os.environ["SSL_CERT_FILE"] = path
+
+
 def ensure_config(home: Path) -> Path:
     """First launch: copy the starter config and playbooks into the app-data folder."""
     cfg_dir = home / "config"
@@ -74,6 +93,7 @@ def check_main() -> int:
     """`Gabe check` from the packaged app: check the app's config folder."""
     from gabe.check import check_config
 
+    use_bundled_certs()
     report = check_config(ensure_config(app_home()))
     print(report.text())
     return 0 if report.ok else 1
@@ -379,6 +399,7 @@ def _scheduler(config_path: Path, state) -> None:
 
 
 def main() -> int:
+    use_bundled_certs()
     home = app_home()
     home.mkdir(parents=True, exist_ok=True)
     logs = home / "data" / "logs"
