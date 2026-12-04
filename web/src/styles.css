@@ -540,9 +540,20 @@ code { font-family: var(--mono); font-size: 0.88em; }
 .steps-list .dot { width: 8px; height: 8px; translate: 0 -1px; }
 .step-thought { font-size: var(--text-md); }
 .working { display: inline-flex; align-items: center; gap: 10px; padding: 9px 13px; border-radius: var(--radius); background: var(--hue-soft); color: var(--hue-ink); font-weight: 600; align-self: flex-start; }
-.composer { position: sticky; bottom: 12px; display: flex; gap: 10px; align-items: flex-end; padding: 8px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
+.composer { position: sticky; bottom: 16px; display: flex; gap: 10px; align-items: flex-end; padding: 8px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
 .composer .textarea { min-height: 46px; border: 0; background: transparent; box-shadow: none; resize: none; }
 .composer .textarea:focus { box-shadow: none; }
+/* Open thread fills the viewport so the composer sits at the bottom even when the conversation is short. */
+.main:has(.chat-open) { padding-bottom: 16px; }
+.chat-open .thread { min-height: calc(100dvh - 132px); }
+.chat-open .messages { flex: 1; }
+@media (max-width: 900px) {
+  .main:has(.chat-open) { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .chat-open .thread { min-height: calc(100dvh - 196px - env(safe-area-inset-bottom)); }
+}
+@media (max-width: 700px) {
+  .chat-open .thread { min-height: calc(100dvh - 102px - env(safe-area-inset-bottom)); }
+}
 @media (max-width: 900px) {
   .chat { grid-template-columns: 1fr; }
   .chat-open .convo-list { display: none; }
