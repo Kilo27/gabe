@@ -125,7 +125,7 @@ def test_off_means_nothing_is_taken(tmp_path):
 
 def test_settings_round_trip():
     s = ChatSettings.from_dict({"enabled": True, "people": "U1, U2", "channels": ["#ops"]})
-    assert s.to_dict() == {"enabled": True, "people": ["U1", "U2"], "channels": ["#ops"]}
+    assert s.to_dict() == {"enabled": True, "people": ["U1", "U2"], "channels": ["#ops"], "share": ""}
 
 
 def test_the_connection_runs_for_chat_alone_and_chat_sees_messages_first(tmp_path, monkeypatch):
@@ -228,9 +228,24 @@ def test_approvals_wait_in_the_app_and_slack_is_told(tmp_path, monkeypatch):
 def test_settings_api(tmp_path, monkeypatch):
     c, *_ = _app(_cfg(tmp_path, chat={"enabled": False, "people": []}), monkeypatch, [])
     d = c.get("/api/slack").json()
-    assert d["chat"] == {"enabled": False, "people": [], "channels": []}
+    assert d["chat"] == {"enabled": False, "people": [], "channels": [], "share": ""}
     assert "reactions:write" in d["manifest"] and d["bot"]["status"] == {"state": "off"}
     assert c.put("/api/slack/chat", json={"enabled": True, "people": ["not-an-id"]}).status_code == 400
     d = c.put("/api/slack/chat", json={"enabled": True, "people": ["U0123ABCD"]}).json()
-    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": []}
+    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": [], "share": ""}
+    d = c.put("/api/slack/chat", json={"share": " Meeting times only. "}).json()
+    assert d["chat"] == {"enabled": True, "people": ["U0123ABCD"], "channels": [], "share": "Meeting times only."}
     assert yaml.safe_load((tmp_path / "gabe.yaml").read_text())["integrations"][3]["settings"]["chat"]["enabled"] is True
+
+
+def test_share_rules_reach_everyone_but_the_owner_in_their_dm(tmp_path):
+    from gabe.slack_chat import PROMPT_NOTE, share_note
+
+    chat, started = _chat(_cfg(tmp_path, chat={"share": "Meeting times only."}), ChatSlack(), owner="UOWNER")
+    assert chat.handle(dm("when's standup?")) == "started"
+    assert started[-1].share == "Meeting times only."
+    assert chat.handle(dm("what's in my inbox?", user="UOWNER", ts="1.3")) == "started"
+    assert started[-1].share == ""
+    assert "Meeting times only." in PROMPT_NOTE.format(who="Kyle", where="#ops", share=share_note("Meeting times only."))
+    assert share_note("  ") == ""
+    assert ChatSettings.from_dict({"share": " x "}).to_dict()["share"] == "x"

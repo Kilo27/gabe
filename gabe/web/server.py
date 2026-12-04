@@ -1805,12 +1805,13 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         if sw.WatchSettings.from_config(state.config()) is None:
             bad("Slack isn't turned on.", 409)
         current = ChatSettings.from_config(state.config())
-        new = ChatSettings.from_dict({**current.to_dict(), **{k: payload[k] for k in ("enabled", "people", "channels") if k in payload}})
+        new = ChatSettings.from_dict({**current.to_dict(), **{k: payload[k] for k in ("enabled", "people", "channels", "share") if k in payload}})
         bad_ids = [p for p in new.people if not re.fullmatch(r"[UW][A-Z0-9]{6,}", p)]
         if bad_ids:
             bad(f"Not a Slack member ID: {', '.join(bad_ids)}. Find it under a person's profile → ⋯ → Copy member ID.")
         edit_slack(lambda st: st.update(chat=new.to_dict()))
-        person_audit("edit_settings", {"section": "slack", "action": "chat " + ("on" if new.enabled else "off")})
+        person_audit("edit_settings", {"section": "slack", "action": "chat " + ("on" if new.enabled else "off")
+                                                    + (", share rules changed" if new.share != current.share else "")})
         resync_slack()
         return slack_info()
 

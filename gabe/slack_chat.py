@@ -19,6 +19,8 @@ Settings (gabe.yaml), next to the user's own Slack:
             enabled: true
             people: [U0123ABC]   # Slack member ids; the user token's owner is always included
             channels: []         # empty: any channel Gabe is in (when @mentioned)
+            share: |             # what Gabe may share in Slack; empty: no limit beyond its judgement
+              Meeting times and who's attending. Not email contents or anything about pay.
 
 Tokens are the FAQ bot's: SLACK_BOT_TOKEN / SLACK_APP_TOKEN (the app keeps them in the keychain).
 """
@@ -50,7 +52,18 @@ PROMPT_NOTE = """
 (Sent to you in Slack by {who}, {where}. Your reply is posted there as it is: keep it short and
 conversational. Slack shows *bold*, _italic_, `code`, lists and links, not headings or tables.
 If you need something from them, ask in your reply and stop; they'll answer in Slack. Actions
-that need an OK wait for a person in the Gabe app.)"""
+that need an OK wait for a person in the Gabe app.){share}"""
+
+SHARE_NOTE = """
+
+What you may share in Slack, set by the person you work for. Anything outside it stays out of
+your reply, even if asked; say you can't share that here:
+{rules}"""
+
+
+def share_note(rules: str) -> str:
+    rules = (rules or "").strip()
+    return SHARE_NOTE.format(rules=rules) if rules else ""
 
 
 def _list(v: Any) -> list[str]:
@@ -64,6 +77,7 @@ class ChatSettings:
     enabled: bool = False
     people: list[str] = field(default_factory=list)
     channels: list[str] = field(default_factory=list)
+    share: str = ""  # what Gabe may share in Slack replies, in the user's words
 
     @classmethod
     def from_config(cls, cfg: Config) -> "ChatSettings":
@@ -73,10 +87,10 @@ class ChatSettings:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "ChatSettings":
         return cls(enabled=bool(raw.get("enabled", False)), people=_list(raw.get("people")),
-                   channels=_list(raw.get("channels")))
+                   channels=_list(raw.get("channels")), share=str(raw.get("share") or "").strip())
 
     def to_dict(self) -> dict[str, Any]:
-        return {"enabled": self.enabled, "people": self.people, "channels": self.channels}
+        return {"enabled": self.enabled, "people": self.people, "channels": self.channels, "share": self.share}
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +133,7 @@ class ChatRequest:
     user_name: str
     where: str          # "a direct message", "#ops"
     text: str
+    share: str = ""     # what Gabe may share here (empty: the owner in their own DM, or no limit set)
 
 
 class SlackChat:
@@ -202,7 +217,8 @@ class SlackChat:
         except Exception:  # an app installed before reactions:write was added
             pass
         req = ChatRequest(key=key, channel=channel, thread_ts=thread_ts if dm else (thread_ts or ts), ts=ts,
-                          user=uid, user_name=person["name"], where=where, text=self.readable(text))
+                          user=uid, user_name=person["name"], where=where, text=self.readable(text),
+                          share="" if dm and uid == self.owner() else s.share)
         return self.start(req)
 
     def _post(self, channel: str, thread_ts: str | None, text: str) -> None:
@@ -255,7 +271,8 @@ class ChatBridge:
                 self._post(req.channel, req.thread_ts, QUEUED)
                 return "queued"
         try:
-            sessions.send(sid, req.text, prompt=req.text + PROMPT_NOTE.format(who=req.user_name, where=req.where))
+            sessions.send(sid, req.text, prompt=req.text + PROMPT_NOTE.format(who=req.user_name, where=req.where,
+                                                                         share=share_note(req.share)))
         except RuntimeError as e:
             live = sessions._live.get(sid)
             if live is not None and live.running:  # started by someone else a moment ago

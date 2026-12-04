@@ -22,6 +22,7 @@ def setup(registry: ToolRegistry, ctx) -> None:
     cfg = ctx.config
     tz = ZoneInfo(cfg.company.get("timezone") or "UTC")
     reader_box: dict[str, Any] = {}
+    share = str((ctx.settings.get("chat") or {}).get("share") or "").strip()
 
     def reader() -> "sw.SlackReader":
         if not settings.user_token:
@@ -95,7 +96,8 @@ def setup(registry: ToolRegistry, ctx) -> None:
         "send_slack_message",
         "Send a Slack message as the user: to a person (their name, or a user id like U0123), a channel "
         "('#name' or id), or as a reply in a thread (thread_ts). It's posted under the user's own name, "
-        "so write it as they would. A person approves it first.",
+        "so write it as they would. A person approves it first."
+        + (f" Only share what the user allows in Slack:\n{share}" if share else ""),
         schema(
             {
                 "to": {"type": "string", "description": "A person, '#channel', or a conversation id from slack_messages."},
