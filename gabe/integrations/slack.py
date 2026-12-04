@@ -206,6 +206,9 @@ def setup(registry: ToolRegistry, ctx) -> None:
             resp = post()
         except Exception as e:
             err = _error(e)
+            if thread and ("thread_not_found" in err or "message_not_found" in err):
+                sw.forget(cfg, channel, thread)
+                raise RuntimeError("That message was deleted, so there's nothing to reply to. Don't try again.") from e
             if "not_in_channel" in err and channel[:1] == "C":
                 try:  # a public channel: Gabe can join it
                     web.conversations_join(channel=channel)

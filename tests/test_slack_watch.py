@@ -381,3 +381,51 @@ def test_a_job_runs_when_a_slack_message_arrives(config_file, monkeypatch):
     # Turned off from the API: no longer runs on a message.
     c.patch(f"/api/schedules/{job['id']}", json={"on_slack_message": False})
     assert state.run_on_slack_message([msg]) == []
+
+
+def test_a_deleted_message_leaves_the_log(tmp_path):
+    # The Slack check reads the log every few minutes; a deleted question left in it got answered
+    # again and again.
+    path = make_cfg(tmp_path, slack={"note_tasks": False, "user_token": "xoxp-1"})
+    web = FakeUserSlack()
+    svc = sw.SlackWatchService(lambda: load_config(path), reader_factory=lambda token: sw.SlackReader(web))
+    assert svc.tick() is not None
+    cfg = load_config(path)
+    asked, lunch = web.history["D1"][0]["ts"], web.history["G1"][0]["ts"]
+
+    svc.poke({"type": "message", "subtype": "message_deleted", "channel": "D1", "deleted_ts": asked,
+              "previous_message": {"ts": asked, "user": "UPRIYA"}})
+    # A thread's first message with replies turns into a tombstone instead.
+    svc.poke({"type": "message", "subtype": "message_changed", "channel": "G1",
+              "message": {"ts": lunch, "subtype": "tombstone", "text": "This message was deleted."}})
+    texts = [m["text"] for m in sw.recent_messages(cfg)]
+    assert "Can you send me the Q3 numbers by Friday?" not in texts and "lunch?" not in texts
+    assert "Sure, I'll do it tomorrow" in texts
+
+    svc.tick(force=True)  # Slack no longer lists it, and the cursor is past it anyway
+    assert "lunch?" not in [m["text"] for m in sw.recent_messages(cfg)]
+
+
+def test_replying_to_a_deleted_message_says_so_and_forgets_it(tmp_path, monkeypatch):
+    path = make_cfg(tmp_path, slack={"note_tasks": False, "user_token": "xoxp-test"})
+    cfg = load_config(path)
+    web = FakeUserSlack()
+    monkeypatch.setattr(sw, "make_reader", lambda token: sw.SlackReader(web))
+    gabe_bot = FakeBotSlack()
+    gabe_bot.joined.append("C1")
+    asked = web.history["C1"][0]["ts"]
+
+    def post(**kw):
+        if kw.get("thread_ts") == asked:
+            raise RuntimeError("The request to the Slack API failed. The server responded with: {'error': 'thread_not_found'}")
+        return {"ok": True, "ts": "99.3"}
+    gabe_bot.chat_postMessage = post
+    monkeypatch.setattr(slack_integration, "make_bot", lambda token: gabe_bot)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    reg = ToolRegistry()
+    load_integrations(cfg, reg)
+    reg.get("slack_messages").run({})  # reads Slack into the log
+    assert asked in [m["ts"] for m in sw.recent_messages(cfg)]
+    with pytest.raises(RuntimeError, match="was deleted"):
+        reg.get("send_slack_message").run({"to": "C1", "text": "Looks good", "thread_ts": asked})
+    assert asked not in [m["ts"] for m in sw.recent_messages(cfg)]
