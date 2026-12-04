@@ -645,6 +645,8 @@ li[data-unread="true"] .mail-from::before { background: var(--inbox); }
 }
 .day-picks button[aria-pressed="true"] { background: var(--hue); border-color: transparent; color: var(--on-fill); }
 .day-picks button:disabled { cursor: default; }
+.day-picks button[aria-pressed="mixed"] { background: var(--hue-soft); border-color: var(--hue); color: var(--ink); }
+.work-picks button { padding: 6px 14px; }
 .split { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
 .sublist ul { list-style: none; margin: 0; padding: 6px 0; }
@@ -804,6 +806,10 @@ li[data-status="waiting"] .agent-state { background: var(--approvals); color: #1
 .perm[data-off="true"] { color: var(--ink-3); }
 .perm input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--hue); }
 .perm .segmented .dot { width: 8px; height: 8px; }
+.perm[data-custom] { background: var(--hue-soft); box-shadow: inset 3px 0 0 var(--hue); padding-inline: 10px; border-radius: var(--radius-sm); }
+.segmented button:disabled { opacity: 0.4; cursor: not-allowed; }
+details.more > summary { cursor: pointer; width: fit-content; font-weight: 600; font-size: var(--text-sm); color: var(--ink-2); padding: 4px 0; }
+details.more[open] > summary { margin-bottom: 16px; }
 .job-list { list-style: none; margin: 0; padding: 0; }
 .job-list a { display: flex; gap: 8px; align-items: center; padding: 8px 0; color: var(--ink); text-decoration: none; border-top: 1px solid var(--line); }
 .job-list a:hover { color: var(--hue-ink); }

@@ -62,23 +62,33 @@ Three views: "What was done" (default: everything except lookups that worked, se
 timeline lane per agent with one dot per action (coloured by action type; hollow red ring when
 it was stopped), shown when no agent filter is set.
 
-The agent sheet holds every per-agent control: pending approvals, settings, freedom (linked to the
-company approval rules), what it can do as checkboxes grouped by kind of work, recent jobs, and
-Pause / Remove in the footer.
+The agent sheet holds every per-agent control: pending approvals; freedom (linked to the company
+rules); "Ask me before it", the same rows as the company switches, filled in by the freedom
+preset; "Can work on", five toggles (Email, Calendar, Notes, Tasks, Slack) in their area colours;
+model; recent jobs; and Pause / Remove in the footer. A row can be made stricter than the preset
+but never looser than the company rules (looser choices are disabled). A stricter row is tinted
+blue (`ask`) and the freedom shows a Custom chip; picking a preset clears the custom rows.
+"More settings" (a disclosure) holds name, manager, job, instructions, the per-action checkboxes
+and each action's own rule.
 
 Settings stay visible without opening anything: every map node and Team row shows model · freedom
 and one dot per kind of work it can do (area colours), and every row has a Pause / Resume button.
 Hovering a map node shows a settings card beside it (pause, model, freedom, what it can do, "All
 settings"); a click keeps it open until a click elsewhere or Escape. Changes there save at once
-with a toast; the sheet is for name, job, instructions, manager and the tool checkboxes.
+with a toast; the sheet holds the rest.
 
 The FAQ bot is listed as the last Team row and has its own page at `/agents/faq`.
 
 ### Settings
 
-Seven tabs: Company · Daily brief · Approval rules · Connections (Email, Calendar, other services) ·
+Seven tabs: Company · Daily brief · Ask me before · Connections (Email, Calendar, other services) ·
 Playbooks · What Gabe knows (notes, lilac) · Advanced (API key and usage, Claude Code, Updates).
 Old tab addresses redirect.
+
+Ask me before leads with a switch per kind of action (send email, meetings, Slack messages,
+deletes, new agents, recurring jobs, setup), each with an area dot; a switch whose actions
+disagree shows "Mixed". Below: "Stopped asking" (standing approvals, each with Ask again),
+then the rules by type and the rule for every single action. Changes save as you go.
 
 ## Type
 

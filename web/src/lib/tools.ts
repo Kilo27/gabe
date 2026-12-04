@@ -150,3 +150,32 @@ export const STATUS: Record<string, { label: string; area: Area | "danger" | "ne
   cancelled: { label: "Cancelled", area: "neutral" },
 };
 export const statusWord = (s: string) => STATUS[s]?.label ?? humanize(s);
+
+/** The six "Ask me before" switches. Each sets the rule for every action in it. */
+export const ASK_ROWS: { label: string; area: Area; tools: string[] }[] = [
+  { label: "Sends an email", area: "inbox", tools: ["send_email"] },
+  { label: "Books, moves or cancels a meeting", area: "today", tools: ["create_event", "update_event", "cancel_event", "block_time", "respond_to_invite"] },
+  { label: "Messages someone in Slack", area: "inbox", tools: ["send_slack_message", "reply_on_slack"] },
+  { label: "Deletes anything", area: "notes", tools: ["forget", "delete_faq", "delete_playbook", "cancel_schedule"] },
+  { label: "Adds a new agent", area: "agents", tools: ["add_team_member"] },
+  { label: "Sets up or changes a recurring job", area: "tasks", tools: ["schedule_job", "update_schedule"] },
+  { label: "Changes Gabe's setup", area: "settings", tools: ["change_gabe", "edit_settings", "edit_playbook", "open_claude_code", "upload_faq", "add_faq_entry"] },
+];
+
+/** What an agent can work on, in five kinds of work. */
+export const WORK: { label: string; area: Area; tools: string[] }[] = [
+  { label: "Email", area: "inbox", tools: ["search_email", "read_email", "open_email_link", "draft_email", "send_email", "mark_email_read"] },
+  { label: "Calendar", area: "today", tools: ["list_events", "find_free_time", "block_time", "create_event", "update_event", "cancel_event", "respond_to_invite"] },
+  { label: "Notes", area: "notes", tools: ["remember", "recall", "forget", "edit_note"] },
+  { label: "Tasks", area: "tasks", tools: ["create_task", "list_tasks", "update_task", "schedule_job", "list_schedules", "update_schedule", "cancel_schedule"] },
+  { label: "Slack", area: "ask", tools: ["slack_messages", "read_slack_thread", "send_slack_message", "reply_on_slack"] },
+];
+
+const RANK = { allow: 0, ask: 1, deny: 2 } as const;
+export const stricterOf = (a: keyof typeof RANK, b: keyof typeof RANK) => (RANK[a] >= RANK[b] ? a : b);
+export const isStricter = (a: keyof typeof RANK, b: keyof typeof RANK) => RANK[a] > RANK[b];
+
+/** One value for a set of rules, or "" when they differ. */
+export function common<T extends string>(vals: T[]): T | "" {
+  return vals.length && vals.every((v) => v === vals[0]) ? vals[0] : "";
+}

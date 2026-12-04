@@ -5,7 +5,9 @@ single-process deployment needs nothing else.
 Approvals: a chat run executes on a worker thread. When the policy says `ask`, the
 web approver records a pending approval and blocks that thread until a person decides
 in the app (approve, edit then approve, or reject with a note). Approvals still waiting
-when the server stops are marked expired on the next start; Gabe was told no.
+when the server stops are kept: the chat they came from is resumed on the next start, and
+when it asks for the same action again it picks up the waiting approval (or the decision a
+person made in the meantime). Anything the resumed run no longer needs is expired.
 """
 
 from __future__ import annotations
@@ -103,14 +105,20 @@ class ApprovalQueue:
         self.store = JsonStore(path, {"approvals": []})
         self._events: dict[str, threading.Event] = {}
         self._guard = threading.Lock()
-        # Anything still pending belongs to a run that died with the last server.
-        def expire(d):
+        # Pending approvals from a chat are carried over: that chat is resumed on start and asks
+        # again (see claim). Anything else still pending belonged to a run that died.
+        def carry(d):
             for a in d["approvals"]:
-                if a["status"] == "pending":
+                a.pop("carried", None)
+                if a["status"] != "pending":
+                    continue
+                if a.get("session_id"):
+                    a["carried"] = True
+                else:
                     a["status"] = "expired"
                     a["decided"] = now()
                     a["note"] = "The app closed before this was answered."
-        self.store.update(expire)
+        self.store.update(carry)
 
     def all(self) -> list[dict[str, Any]]:
         return sorted(self.store.load()["approvals"], key=lambda a: a["created"], reverse=True)
@@ -122,12 +130,50 @@ class ApprovalQueue:
         return sum(1 for a in self.store.load()["approvals"] if a["status"] == "pending")
 
     def create(self, **fields: Any) -> dict[str, Any]:
+        claimed = self._claim(fields) if fields.get("session_id") else None
+        if claimed:
+            return claimed
         rec = {"id": new_id(), "kind": "approval", "status": "pending", "created": now(), "decided": None,
                "note": "", "edited": False, **fields}
         with self._guard:
             self._events[rec["id"]] = threading.Event()
         self.store.update(lambda d: d["approvals"].append(rec))
         return rec
+
+    def _claim(self, fields: dict[str, Any]) -> dict[str, Any] | None:
+        """A resumed chat asking for something it was already waiting on before the restart
+        gets that approval back, decided or not, instead of a new one."""
+        kind = fields.get("kind", "approval")
+
+        def upd(d):
+            for a in d["approvals"]:
+                if (a.get("carried") and a.get("session_id") == fields["session_id"]
+                        and a.get("kind", "approval") == kind and a.get("tool") == fields.get("tool")):
+                    a.pop("carried")
+                    a["message_id"] = fields.get("message_id", a.get("message_id"))
+                    if a["status"] == "pending" and kind == "approval":
+                        a["args"] = fields.get("args", a["args"])
+                    return dict(a)
+            return None
+
+        with self._guard:
+            rec = self.store.update(upd)
+            if rec:
+                ev = self._events[rec["id"]] = threading.Event()
+                if rec["status"] != "pending":
+                    ev.set()
+        return rec
+
+    def release(self, session_id: str) -> None:
+        """A resumed chat finished without asking again: what it was waiting on isn't needed."""
+        def upd(d):
+            for a in d["approvals"]:
+                if a.get("carried") and a.get("session_id") == session_id:
+                    a.pop("carried")
+                    if a["status"] == "pending":
+                        a.update(status="expired", decided=now(),
+                                 note="Gabe didn't need this after the app restarted.")
+        self.store.update(upd)
 
     def wait(self, approval_id: str) -> dict[str, Any]:
         ev = self._events[approval_id]
@@ -137,8 +183,12 @@ class ApprovalQueue:
         return self.get(approval_id) or {"status": "rejected"}
 
     def is_live(self, approval_id: str) -> bool:
+        """True while a run is waiting on it, or will pick it up once its chat is resumed."""
         with self._guard:
-            return approval_id in self._events
+            if approval_id in self._events:
+                return True
+        rec = self.get(approval_id)
+        return bool(rec and rec.get("carried"))
 
     def answer(self, approval_id: str, text: str, by: str) -> dict:
         """Answer a question from Gabe or a bot; the waiting run carries on with it."""
@@ -299,6 +349,8 @@ class Sessions:
 
             def approver(tool: Tool, args: dict[str, Any]):
                 live = holder["live"]
+                if self.app.standing(live.asking_agent or cfg.assistant_name, tool.name, args):
+                    return True  # a person said "stop asking for these"
                 session = self._store(sid).load()
                 rec = self.app.approvals.create(
                     session_id=sid, message_id=live.message_id, session_title=session.get("title", ""),
@@ -402,6 +454,7 @@ class Sessions:
                 patch = {"text": friendly_error(e), "status": "error"}
             self._patch_message(sid, reply_id, lambda m: m.update(patch, ts=now()))
             self._store(sid).update(lambda s: s.update(status="idle"))
+            self.app.approvals.release(sid)
             live.running = False
             self.app.track("end", {"agent": root}, sid)
             self.app.session_event(sid, "reply", {"message_id": reply_id, **patch})
@@ -431,6 +484,7 @@ class Sessions:
 
             def stop(text: str, m_id=mid, sid=sid):
                 self._patch_message(sid, m_id, lambda m: m.update(status="error", text=text, ts=now()))
+                self.app.approvals.release(sid)
 
             if not prompt:
                 stop("This reply was cut off when the Gabe app closed. Send your message again to continue.")
@@ -631,6 +685,10 @@ class WebState:
             who = m.name if not m.active else next(x.name for x in team.chain(member) if not x.active)
             raise RuntimeError(f"{who} is paused. Resume it first.")
 
+
+    def standing(self, agent: str, tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        from gabe.policy import standing_match
+        return standing_match((self.config().policy or {}).get("exceptions") or [], agent, tool, args)
 
     def config(self) -> Config:
         return load_config(self.config_path)

@@ -439,3 +439,25 @@ def test_agents_show_a_model_on_another_provider(config_file, monkeypatch):
     (cfg.data_dir / "usage.jsonl").write_text(_json.dumps({"agent": "Picked", "provider": "zai", "model": "glm-5.3-flash"}))
     rows = {a["id"]: a for a in TestClient(create_app(config_file)).get("/api/agents").json()["agents"]}
     assert rows["chief"]["model_in_use"] == "zai:glm-5.3" and rows["picked"]["model_in_use"] == "haiku"
+
+
+def test_three_plain_yeses_offer_to_stop_asking(config_file, monkeypatch):
+    send = StepResult("", [ToolCall("1", "send_email", EMAIL)], "tool_use")
+    done = StepResult("Sent.", [], "done")
+    c, _ = _client(config_file, monkeypatch, [send, done] * 4)
+    offers = []
+    for _ in range(3):
+        sid = c.post("/api/sessions", json={"text": "email them"}).json()["id"]
+        pending = _wait(lambda: [a for a in c.get("/api/approvals").json() if a["status"] == "pending"])
+        offers.append(c.post(f"/api/approvals/{pending[0]['id']}", json={"decision": "approve"}).json()["offer"])
+        _wait(lambda: c.get(f"/api/sessions/{sid}").json()["messages"][-1]["status"] == "done")
+    assert offers[:2] == [None, None]
+    assert offers[2]["tool"] == "send_email" and offers[2]["people"] == ["a@b.co"]
+    s = c.post("/api/settings/exceptions", json=offers[2]).json()
+    assert len(s["policy"]["exceptions"]) == 1
+    # The fourth time it goes ahead without asking.
+    sid = c.post("/api/sessions", json={"text": "email them"}).json()["id"]
+    _wait(lambda: c.get(f"/api/sessions/{sid}").json()["messages"][-1]["status"] == "done")
+    assert not [a for a in c.get("/api/approvals").json() if a["status"] == "pending"]
+    eid = s["policy"]["exceptions"][0]["id"]
+    assert c.delete(f"/api/settings/exceptions/{eid}").json()["policy"]["exceptions"] == []

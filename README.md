@@ -338,7 +338,8 @@ Controls, and how they combine:
 |---|---|
 | Working / Paused | A paused member, and everyone under them, gets no work. |
 | Skills | The tools a member may use. Skills from a connection that isn't set up are skipped and flagged on the page. |
-| Freedom level | `look_only` (can't change or send anything), `ask_first` (asks before any change), `standard` (asks before contacting anyone outside), `trusted` (company rules only). It can only make a member **more** careful than `policy:`, never less. |
+| Freedom level | `look_only` (can't change or send anything), `ask_first` (asks before any change), `standard` (asks before contacting anyone outside), `trusted` (shown as Company rules: no extra checks). It can only make a member **more** careful than `policy:`, never less. |
+| Rules | Per action, `ask` or `deny` on top of the freedom level (`rules:` in the team file, "Ask me before it" on the agent sheet). Stricter only. |
 | Model | `haiku`, `sonnet` or `opus`, mapped to model ids by `provider.tiers` (Claude 5.5 models by default). Left out (Default), its manager picks one for each job. |
 | Reports to | Only a member's manager can hand it work. Loops and chains deeper than 4 are refused. |
 

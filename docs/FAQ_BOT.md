@@ -39,7 +39,7 @@ change is needed. It runs while the Gabe app is open; on a server, run `gabe sla
 Each answer is the **Answer a customer on Slack** action (`reply_on_slack`). Like every action
 that reaches outside the company, it asks first by default: drafts wait under Needs you on Today,
 where you can approve, edit then approve, or say no. Once you trust it, set that action to
-**Allow** under Settings → Approval rules and answers go straight out. **Deny** stops all answers.
+**Allow** under Settings → Ask me before and answers go straight out. **Deny** stops all answers.
 Every answer is in the Activity log.
 
 ## Who it answers

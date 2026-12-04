@@ -2,14 +2,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, MessageCircle, MessageCircleQuestion, Pencil, ShieldAlert, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Approval } from "../api";
+import { api, type Approval, type Settings } from "../api";
 import { when } from "../lib/format";
 import { MODELS, MODEL_HINT, modelLabel } from "../lib/agents";
 import { RISK, humanize, showValue, tool } from "../lib/tools";
 import { Chip, Field, useToast } from "./ui";
 
 const EMAIL_TOOLS = ["send_email", "draft_email"];
-const FREEDOM: Record<string, string> = { look_only: "Look, don't touch", ask_first: "Check with me first", standard: "Normal", trusted: "Trusted" };
+const FREEDOM: Record<string, string> = { look_only: "Look, don't touch", ask_first: "Check with me first", standard: "Normal", trusted: "Company rules" };
 
 /** A proposed new bot: who it is, who it reports to, what it may do. */
 function NewMemberView({ args }: { args: Record<string, any> }) {
@@ -235,7 +235,17 @@ function ApprovalDecision({ a, compact }: { a: Approval; compact?: boolean }) {
   const decide = useMutation({
     mutationFn: (body: object) => api.post<Approval>(`/api/approvals/${a.id}`, body),
     onSuccess: (r) => {
-      toast(r.status === "approved" ? "Approved" : "Turned down", r.status === "approved" ? "tasks" : "approvals");
+      const o = r.offer;
+      if (o) {
+        toast(`Approved. That's the third time in a row you've let ${o.agent} ${tool(o.tool).ask} to ${o.people.join(", ")}.`, "tasks", {
+          label: "Stop asking for these",
+          onClick: () => api.post<Settings>("/api/settings/exceptions", o)
+            .then((s) => { qc.setQueryData(["settings"], s); toast("Won't ask again for these", "settings"); })
+            .catch((e: Error) => toast(e.message, "danger")),
+        });
+      } else {
+        toast(r.status === "approved" ? "Approved" : "Turned down", r.status === "approved" ? "tasks" : "approvals");
+      }
       qc.invalidateQueries({ queryKey: ["approvals"] });
       qc.invalidateQueries({ queryKey: ["overview"] });
       qc.invalidateQueries({ queryKey: ["session"] });
@@ -296,7 +306,7 @@ function ApprovalDecision({ a, compact }: { a: Approval; compact?: boolean }) {
 
       {!pending && (a.note || a.decided) && (
         <div className="approval-why">
-          {a.status === "expired" ? "The app closed before this was answered, so it wasn't done. Gabe asks again if it still needs it." : <>Decided {when(a.decided)}{a.note && <> · Note: “{a.note}”</>}</>}
+          {a.status === "expired" ? (a.note || "The app closed before this was answered, so it wasn't done.") : <>Decided {when(a.decided)}{a.note && <> · Note: “{a.note}”</>}</>}
         </div>
       )}
 
