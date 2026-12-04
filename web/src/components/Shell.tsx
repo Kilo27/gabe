@@ -3,7 +3,8 @@ import { AlertTriangle, CheckCircle2, MessageCircleQuestion, Monitor, Moon, More
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api, type Approval, type Notice, type Overview } from "../api";
-import { AREAS, type Area } from "../lib/areas";
+import { AREAS, NAV, type Area } from "../lib/areas";
+import { AskBar } from "./AskBar";
 import { BrandMark } from "./BrandMark";
 
 type Theme = "system" | "light" | "dark";
@@ -51,7 +52,8 @@ export function useOverview() {
 function NavItem({ id, onClick, short }: { id: Area; onClick?: () => void; short?: boolean }) {
   const a = AREAS.find((x) => x.id === id)!;
   const { data } = useOverview();
-  const count = id === "approvals" ? data?.approvals_pending : id === "tasks" ? data?.tasks.overdue : undefined;
+  // Today carries the Needs you count in the approvals pink; Tasks the overdue count.
+  const count = id === "today" ? data?.approvals_pending : id === "tasks" ? data?.tasks.overdue : undefined;
   const Icon = a.icon;
   return (
     <NavLink to={a.path} end={a.path === "/"} data-area={id} onClick={onClick}>
@@ -60,7 +62,7 @@ function NavItem({ id, onClick, short }: { id: Area; onClick?: () => void; short
       </span>
       <span>{short ? a.short : a.label}</span>
       {!!count && (
-        <span className="nav-count" aria-label={id === "approvals" ? `${count} waiting` : `${count} overdue`}>
+        <span className="nav-count" data-area={id === "today" ? "approvals" : undefined} aria-label={id === "today" ? `${count} waiting for you` : `${count} overdue`}>
           {count}
         </span>
       )}
@@ -101,7 +103,7 @@ function NeedsYouWatcher() {
         <strong>{q ? `${who} has a question` : `${who} needs your OK`}</strong>
         <div className="needs-banner-text">{q ? notice.args.question : notice.session_title}</div>
       </div>
-      <button className="btn btn-primary btn-sm" onClick={() => { setNotice(null); nav("/approvals"); }}>{q ? "Answer" : "Review"}</button>
+      <button className="btn btn-primary btn-sm" onClick={() => { setNotice(null); nav("/"); }}>{q ? "Answer" : "Review"}</button>
       <button className="btn btn-ghost btn-sm btn-icon" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={16} /></button>
     </div>
   );
@@ -145,7 +147,7 @@ function JobWatcher() {
   );
 }
 
-const PRIMARY: Area[] = ["today", "ask", "approvals", "tasks"];
+const PRIMARY: Area[] = ["today", "ask", "tasks", "activity"];
 
 export function Shell({ children }: { children: ReactNode }) {
   useTheme();  // applies the saved theme; the switch is in Settings
@@ -169,9 +171,9 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <nav className="nav">
-          {AREAS.map((a, i) => (
+          {NAV.map((a, i) => (
             <Fragment key={a.id}>
-              {i > 0 && AREAS[i - 1].group !== a.group && <div className="nav-sep" />}
+              {i > 0 && NAV[i - 1].group !== a.group && <div className="nav-sep" />}
               <NavItem id={a.id} />
             </Fragment>
           ))}
@@ -183,6 +185,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <NeedsYouWatcher />
           <JobWatcher />
         </div>
+        {!loc.pathname.startsWith("/ask") && <AskBar />}
         <div className="page">{children}</div>
       </main>
 
@@ -200,7 +203,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="sheet-backdrop over-sheet" onClick={() => setMore(false)} />
           <div className="more-sheet">
             <nav className="nav">
-              {AREAS.filter((a) => !PRIMARY.includes(a.id)).map((a) => <NavItem key={a.id} id={a.id} />)}
+              {NAV.filter((a) => !PRIMARY.includes(a.id)).map((a) => <NavItem key={a.id} id={a.id} />)}
             </nav>
           </div>
         </>

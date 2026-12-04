@@ -41,12 +41,26 @@ is neutral grey; it never borrows an unrelated area's hue.
 
 ## Agents view
 
-`/agents`, in the last nav group. Top to bottom: one "give a job" bar (agent picker, task attach,
-text, Send; "Write brief now" when the briefing writer is picked), a map (You → Gabe →
-specialists) where an edge animates while work is being handed along it, a Team list (one ruled
-row per agent: name, what it's doing or its job, manager, done today, state; the row opens the
-agent's sheet), and a timeline lane per agent with one dot per action (coloured by action type;
-hollow red ring when it was stopped). Under 900px the map is hidden and the Team list carries it.
+`/agents`, in the last nav group. Top to bottom: a map (You → Gabe → specialists) where an edge
+animates while work is being handed along it, and a Team list (one ruled row per agent: name,
+what it's doing or its job, manager, done today, state; the row opens the agent's sheet). Under
+900px the map is hidden and the Team list carries it. Jobs are given from the ask bar (below);
+the timeline lanes live on Activity.
+
+## Ask bar
+
+On every page except Ask Gabe, above the page: a "To" picker (Gabe first, then every agent;
+paused ones disabled), task attach, text, Send; "Write brief now" when the briefing writer is
+picked. ⌘K / Ctrl+K focuses it. Sent to Gabe it opens the conversation; sent to an agent it
+toasts with an Open action.
+
+## Activity
+
+Three views: "What was done" (default: everything except lookups that worked, see `LOOKUPS` in
+`web/src/lib/tools.ts`, with a count of hidden lookups), "Every step" (the full audit log) and
+"Only problems". An agent filter and an action filter. Above the log, "Today by agent": one
+timeline lane per agent with one dot per action (coloured by action type; hollow red ring when
+it was stopped), shown when no agent filter is set.
 
 The agent sheet holds every per-agent control: pending approvals, settings, freedom (linked to the
 company approval rules), what it can do as checkboxes grouped by kind of work, recent jobs, and
@@ -62,8 +76,9 @@ The FAQ bot is listed as the last Team row and has its own page at `/agents/faq`
 
 ### Settings
 
-Six tabs: Company · Daily brief · Approval rules · Connections (Email, Calendar, other services) ·
-Playbooks · Advanced (API key and usage, Claude Code, Updates). Old tab addresses redirect.
+Seven tabs: Company · Daily brief · Approval rules · Connections (Email, Calendar, other services) ·
+Playbooks · What Gabe knows (notes, lilac) · Advanced (API key and usage, Claude Code, Updates).
+Old tab addresses redirect.
 
 ## Type
 
@@ -88,10 +103,15 @@ toasts bottom-right. Buttons: `--radius-sm`, default outlined, `btn-primary` in 
 uses the utility classes at the end of `styles.css`, not inline styles. Inline styles are only for
 values computed at runtime (map positions, timeline offsets).
 
-Today is the home screen (`/`). "Needs you" shows up to three waiting approvals and questions
-inline, decided in place; the rest are summary rows with a hue tile. Its count is the approvals
-waiting, shown only when there are some. The brief's date appears once, in its picker; the
-brief's own title line is not rendered.
+Today is the home screen (`/`) and the only place approvals are decided (there is no Approvals
+page; `/approvals` and `/inbox` redirect here). "Needs you" (pink) opens the first waiting
+approval or question in full; the others are one row each (pink tile for approvals, blue for
+questions) that open in its place, followed by task and connection rows with a hue tile. Its
+count is the approvals waiting, shown only when there are some, and the same count sits on
+Today in the rail in pink. Left column: Needs you, Daily brief. Right column: Today's calendar,
+Email (cyan; "Needs reply" / "All" from Inbox triage, a "Sort" button, each email opens in a
+sheet to draft a reply). The brief's date appears once, in its picker; the brief's own title
+line is not rendered.
 
 ## Copy
 
@@ -123,6 +143,7 @@ wordmark is for places where the name is always Gabe.
 
 ## Layout
 
-Rail (232px) + content (max 1240px). Nav groups: Today, Ask Gabe, Approvals, Tasks · Inbox,
-Notes, Activity · Agents, Settings. Under 900px the rail becomes a bottom tab bar
-(Today, Ask, Approve, Tasks, More).
+Rail (232px) + content (max 1240px). Nav groups: Today, Ask Gabe, Tasks, Activity · Agents,
+Settings. Approvals, Inbox and Notes keep their hues but live inside other pages (Today,
+Today, Settings). Under 900px the rail becomes a bottom tab bar (Today, Ask, Tasks, Activity,
+More). Tasks is a single list (no board view).

@@ -1,17 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, BookOpen, Bot, FileText, Loader2, MessageCircle, Pause, Play, Plus, Send, SlidersHorizontal, Sparkles, Trash2, User } from "lucide-react";
+import { AlertTriangle, BookOpen, Bot, FileText, Loader2, MessageCircle, Pause, Play, Plus, SlidersHorizontal, Sparkles, Trash2, User } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
-import { api, type Agent, type AgentsData, type Approval, type Decision, type Faq, type Job, type Proposal, type Task, type SessionSummary, type TimelineItem } from "../api";
+import { api, type Agent, type AgentsData, type Approval, type Decision, type Faq, type Proposal, type SessionSummary, type TimelineItem } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
-import { AttachedTask, TaskPicker } from "../components/TaskPicker";
 import { Field, Notice, PageHeader, Segmented, Sheet, SkeletonList, useToast } from "../components/ui";
 import { MODELS, MODEL_HINT, agentHue, agentLabel, modelLabel, nowText, type AgentHue } from "../lib/agents";
 import type { Area } from "../lib/areas";
 import { when } from "../lib/format";
 import { DECISION_WORDS, outcome, tool } from "../lib/tools";
 
-type Hued = Agent & { hue: AgentHue };
+export type Hued = Agent & { hue: AgentHue };
 
 function useAgents() {
   return useQuery({
@@ -245,7 +244,7 @@ function hhmm(m: number) {
   return d.toLocaleTimeString(undefined, { hour: "numeric", minute: m % 60 ? "2-digit" : undefined });
 }
 
-function Timelines({ agents, timeline, isToday }: { agents: Hued[]; timeline: Record<string, TimelineItem[]>; isToday: boolean }) {
+export function Timelines({ agents, timeline, isToday }: { agents: Hued[]; timeline: Record<string, TimelineItem[]>; isToday: boolean }) {
   const all = Object.values(timeline).flat();
   const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
   const lo = Math.min(7 * 60, ...all.map((i) => i.minute - 30));
@@ -289,58 +288,6 @@ function Timelines({ agents, timeline, isToday }: { agents: Hued[]; timeline: Re
         </div>
       ))}
     </div>
-  );
-}
-
-/* ---- Give a job: one box for every agent ---------------------------------------- */
-
-function JobBar({ agents }: { agents: Hued[] }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const inval = useInvalidate();
-  const [to, setTo] = useState(agents.find((a) => a.kind === "chief")?.id ?? agents[0]?.id ?? "");
-  const [job, setJob] = useState("");
-  const [task, setTask] = useState<Task | null>(null);
-  const a = agents.find((x) => x.id === to) ?? agents[0];
-  const give = useMutation({
-    mutationFn: () => api.post<{ session_id?: string; job?: Job }>(`/api/agents/${a.id}/jobs`, { text: job, task_id: task?.id }),
-    onSuccess: (r) => {
-      setJob("");
-      setTask(null);
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      inval();
-      toast(r.session_id ? `${agentLabel(a)} is on it` : "Writing a fresh brief", a.hue);
-    },
-    onError: (e: Error) => toast(e.message, "danger"),
-  });
-  if (!a) return null;
-  const brief = a.kind === "briefing";
-  const busy = give.isPending || (brief && a.status === "working");
-
-  return (
-    <form className="job-bar" data-area={a.hue} onSubmit={(e) => { e.preventDefault(); if (brief || job.trim() || task) give.mutate(); }}>
-      <label className="sr-only" htmlFor="job-to">Who</label>
-      <select id="job-to" className="select job-to" value={a.id} onChange={(e) => setTo(e.target.value)}>
-        {agents.map((x) => <option key={x.id} value={x.id} disabled={x.paused}>{agentLabel(x)}{x.paused ? " (paused)" : ""}</option>)}
-      </select>
-      {brief ? (
-        <button className="btn btn-primary" disabled={busy || a.paused}>
-          {busy ? <Loader2 size={16} className="spin" /> : <FileText size={16} />} Write brief now
-        </button>
-      ) : (
-        <>
-          <div className="job-input">
-            {task && <AttachedTask task={task} onRemove={() => setTask(null)} />}
-            <label className="sr-only" htmlFor="job-text">Job for {agentLabel(a)}</label>
-            <input id="job-text" className="input" placeholder={task ? "Add a note (optional)" : `Give ${agentLabel(a)} a job…`} value={job} onChange={(e) => setJob(e.target.value)} />
-          </div>
-          <TaskPicker value={task} onChange={setTask} />
-          <button className="btn btn-primary" disabled={(!job.trim() && !task) || busy}>
-            {busy ? <Loader2 size={16} className="spin" /> : <Send size={16} />} Send
-          </button>
-        </>
-      )}
-    </form>
   );
 }
 
@@ -693,8 +640,6 @@ export default function Agents() {
         <div className="panel"><SkeletonList rows={5} /></div>
       ) : (
         <div className="stack">
-          <JobBar agents={agents} />
-
           <section className="panel map-panel" aria-label="Who works for whom">
             <AgentMap agents={agents} levels={data.freedom_levels} onOpen={(a) => setOpenId(a.id)} />
           </section>
@@ -704,15 +649,6 @@ export default function Agents() {
               <h2 id="team-title">Team</h2>
             </div>
             <TeamList agents={agents} levels={data.freedom_levels} onOpen={(a) => setOpenId(a.id)} />
-          </section>
-
-          <section className="panel" aria-labelledby="today-lanes" data-area="activity">
-            <div className="panel-head">
-              <h2 id="today-lanes">Today</h2>
-              <span className="spacer" />
-              <Link to="/activity" className="btn btn-ghost btn-sm">Full log</Link>
-            </div>
-            <Timelines agents={agents} timeline={data.timeline} isToday={data.day === data.today} />
           </section>
         </div>
       )}

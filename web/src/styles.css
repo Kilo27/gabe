@@ -481,7 +481,6 @@ code { font-family: var(--mono); font-size: 0.88em; }
 
 /* ---- Approvals ---------------------------------------------------------------- */
 
-.approval-list { display: flex; flex-direction: column; gap: 14px; }
 /* One bordered card for every object you act on. */
 .card, .approval, .letter, .board-card, .note, .map-panel, .mailboxes {
   background-color: var(--raised); border: 1px solid var(--line); border-radius: var(--radius);
@@ -594,15 +593,8 @@ code { font-family: var(--mono); font-size: 0.88em; }
   .table td { padding: 0; border: 0; }
   .table td:first-child { grid-column: 1 / -1; }
 }
-.board { display: grid; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 14px; overflow-x: auto; padding-bottom: 8px; }
-.board-col { background: var(--sunken); border-radius: var(--radius); padding: 10px; }
-.board-col h2 { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; margin: 2px 2px 10px; }
-.board-card { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 12px; cursor: pointer; transition: border-color 150ms; }
-.board-card:hover { border-color: var(--line-strong); }
-.board-card .row { width: 100%; }
-@media (max-width: 900px) { .board { grid-template-columns: repeat(4, 78vw); scroll-snap-type: x mandatory; } .board-col { scroll-snap-align: start; } }
 
-/* ---- Inbox -------------------------------------------------------------------- */
+/* ---- Email (Today) --------------------------------------------------------------- */
 
 .mail-list { list-style: none; margin: 0; padding: 0; }
 .mail-list li + li { border-top: 1px solid var(--line); }
@@ -934,6 +926,7 @@ li[data-status="waiting"] .agent-state { background: var(--approvals); color: #1
 .pt-0 { padding-top: 0; }
 .pad-12 { padding: 12px; }
 .pad-16 { padding: 16px; }
+.pad-y-8 { padding: 8px 0; }
 .pad-y-16 { padding: 16px 0; }
 .inset { padding: 0 16px 12px; }
 .inset-icon { padding: 0 16px 12px 40px; }
@@ -947,3 +940,20 @@ li[data-status="waiting"] .agent-state { background: var(--approvals); color: #1
 .empty-tile-solid { background: var(--hue); color: var(--on-fill); }
 .chev { transition: rotate 200ms var(--ease); }
 .chev[data-open="true"] { rotate: 180deg; }
+
+/* The ask bar on every page: ask Gabe, or give any agent a job. */
+.ask-bar { max-width: 1240px; margin: 0 auto 20px; }
+.needs button {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 11px 0; border: 0; background: none; cursor: pointer; text-align: left;
+  color: var(--ink); font: inherit; font-weight: 500; font-size: var(--text-md);
+  transition: background 140ms var(--ease);
+}
+.needs button:hover { background: linear-gradient(90deg, transparent, var(--hue-soft) 12%, var(--hue-soft) 88%, transparent); }
+.needs li + li button { border-top: 1px solid var(--line); }
+.needs-approvals + .needs li:first-child button { border-top: 1px solid var(--line); }
+.needs-sub { display: block; color: var(--ink-3); font-size: var(--text-sm); font-weight: 400; }
+
+/* Email on Today sits in the narrow column: sender and date on one line, subject under them. */
+.mail-list.compact .mail-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+.mail-list.compact .mail-main { grid-column: 1 / -1; grid-row: 2; }
+.mail-list.compact .mail-meta { grid-row: 1; grid-column: 2; }

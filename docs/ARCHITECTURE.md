@@ -127,7 +127,7 @@ busy conversations first, at most 40 reads a scan, quiet DMs take turns), logs p
 to `data/slack/messages.json` (7 days), and, with `note_tasks`, asks a tool-less small model
 which messages hold work for the user (asked of them, or promised by them). Each becomes a task
 (`source: slack`, `slack_ref`, permalink), once, decided by the company's rule for `create_task`
-("ask" queues it in Approvals). A module lock stops the brief and the watcher reading the same
+("ask" queues it under Needs you). A module lock stops the brief and the watcher reading the same
 messages twice. The brief catches up first and gets the last 24 h as a `<slack>` block; the
 `slack` integration gives agents `slack_messages`, `read_slack_thread` and
 `send_slack_message` (external, `ask_first`; posted by the Gabe app's bot token, not the user's,

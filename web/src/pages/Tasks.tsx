@@ -1,15 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Check, CheckSquare, Columns3, List, Pause, Play, Plus, Repeat, RotateCcw, Search, Send, Trash2, Zap } from "lucide-react";
+import { Bot, Check, CheckSquare, Pause, Play, Plus, Repeat, RotateCcw, Search, Send, Trash2, Zap } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type AgentsData, type Schedule, type Task, type TaskStatus } from "../api";
-import { Chip, Empty, Field, PageHeader, Segmented, Sheet, SkeletonList, useToast } from "../components/ui";
+import { Chip, Empty, Field, PageHeader, Sheet, SkeletonList, useToast } from "../components/ui";
 import { dayLabel, when } from "../lib/format";
 import { STATUS } from "../lib/tools";
 
 type Due = "all" | "overdue" | "today" | "week" | "none";
 const ACTIVE: TaskStatus[] = ["open", "in_progress", "blocked"];
-const BOARD: TaskStatus[] = ["open", "in_progress", "blocked", "done"];
 
 function addDays(iso: string, n: number) {
   const d = new Date(iso + "T00:00:00");
@@ -233,7 +232,6 @@ function Recurring() {
 
 export default function Tasks() {
   const [params, setParams] = useSearchParams();
-  const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("gabe-task-view") as "board") || "list");
   const [editing, setEditing] = useState<Partial<Task> | null>(null);
   const [q, setQ] = useState("");
   const due = (params.get("due") as Due) || "all";
@@ -254,10 +252,8 @@ export default function Tasks() {
   const { setStatus, toggleDone } = useTaskStatus();
 
   const filtered = all.filter((t) => {
-    if (view === "list") {
-      if (statusFilter === "active" && !ACTIVE.includes(t.status)) return false;
-      if (statusFilter !== "active" && statusFilter !== "all" && t.status !== statusFilter) return false;
-    }
+    if (statusFilter === "active" && !ACTIVE.includes(t.status)) return false;
+    if (statusFilter !== "active" && statusFilter !== "all" && t.status !== statusFilter) return false;
     if (owner && t.owner !== owner) return false;
     if (due === "overdue" && !(t.due && t.due < today)) return false;
     if (due === "today" && t.due !== today) return false;
@@ -267,18 +263,12 @@ export default function Tasks() {
     return true;
   }).sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"));
 
-  const chooseView = (v: "list" | "board") => { setView(v); try { localStorage.setItem("gabe-task-view", v); } catch { /* ignore */ } };
-
   return (
     <>
       <PageHeader area="tasks" actions={
         <button className="btn btn-primary" data-area="tasks" onClick={() => setEditing({ due: null })}><Plus size={17} /> Add task</button>
       } />
       <div className="toolbar">
-        <Segmented label="View" value={view} onChange={chooseView} options={[
-          { value: "list", label: <><List size={15} /> List</> },
-          { value: "board", label: <><Columns3 size={15} /> Board</> },
-        ]} />
         <div className="search grow search-sm">
           <Search size={16} />
           <input className="input" placeholder="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search tasks" />
@@ -294,13 +284,11 @@ export default function Tasks() {
           <option value="week">Next 7 days</option>
           <option value="none">No due date</option>
         </select>
-        {view === "list" && (
-          <select className="select toolbar-select" value={statusFilter} onChange={(e) => setParam("status", e.target.value, "active")} aria-label="Status">
-            <option value="active">Not finished</option>
-            <option value="all">All</option>
-            {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-          </select>
-        )}
+        <select className="select toolbar-select" value={statusFilter} onChange={(e) => setParam("status", e.target.value, "active")} aria-label="Status">
+          <option value="active">Not finished</option>
+          <option value="all">All</option>
+          {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </select>
       </div>
 
       <Recurring />
@@ -310,7 +298,7 @@ export default function Tasks() {
         <div className="panel">
           <Empty hue="tasks" icon={CheckSquare} title="No tasks yet" action={<button className="btn btn-primary" data-area="tasks" onClick={() => setEditing({})}><Plus size={16} /> Add task</button>} />
         </div>
-      ) : view === "list" ? (
+      ) : (
         <div className="panel table-wrap" data-area="tasks">
           {filtered.length === 0 ? (
             <Empty hue="tasks" icon={Search} title="No matching tasks" />
@@ -344,33 +332,6 @@ export default function Tasks() {
               </tbody>
             </table>
           )}
-        </div>
-      ) : (
-        <div className="board">
-          {BOARD.map((col) => {
-            const items = filtered.filter((t) => t.status === col);
-            return (
-              <section key={col} className="board-col" data-area={STATUS[col].area}>
-                <h2><span className="swatch" /> {STATUS[col].label} <span className="faint">{items.length}</span></h2>
-                <div className="stack gap-8">
-                  {items.map((t) => (
-                    <article key={t.id} className="board-card" onClick={() => setEditing(t)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setEditing(t)}>
-                      <div className="task-title">
-                        <TaskCheck t={t} onToggle={toggleDone} />
-                        <strong>{t.title}</strong>
-                      </div>
-                      <div className="row gap-8">
-                        <span className="faint grow">{t.owner}</span>
-                        <DueLabel t={t} today={today} />
-                      </div>
-                      {t.handled_by && ACTIVE.includes(t.status) && <span className="handled-by"><Bot size={13} /> With {t.handled_by.agent}</span>}
-                      <StatusSelect t={t} onChange={(s) => setStatus(t.id, s)} />
-                    </article>
-                  ))}
-                </div>
-              </section>
-            );
-          })}
         </div>
       )}
       {editing && <TaskSheet task={editing} owners={owners} projects={projects} onClose={() => setEditing(null)} />}

@@ -90,7 +90,7 @@ integrations:
       # user_token: "${ACME_SLACK_USER_TOKEN}"   # instead of SLACK_USER_TOKEN / the keychain
 policy:
   tools:
-    create_task: ask             # review each task noted from Slack on the Approvals screen
+    create_task: ask             # review each task noted from Slack under Needs you on Today
     send_slack_message: allow    # let Gabe send Slack messages without asking
 ```
 

@@ -37,7 +37,7 @@ change is needed. It runs while the Gabe app is open; on a server, run `gabe sla
 ## Approval first
 
 Each answer is the **Answer a customer on Slack** action (`reply_on_slack`). Like every action
-that reaches outside the company, it asks first by default: drafts wait on the Approvals screen,
+that reaches outside the company, it asks first by default: drafts wait under Needs you on Today,
 where you can approve, edit then approve, or say no. Once you trust it, set that action to
 **Allow** under Settings → Approval rules and answers go straight out. **Deny** stops all answers.
 Every answer is in the Activity log.
@@ -81,7 +81,7 @@ Open a question under **No answer** and write the answer once:
   (and ones worded differently) from then on. Reword the question first if the customer's wording
   is too specific. Saving the same question again replaces its answer.
 - **Reply in Slack** posts it in the customer's thread, as the bot. You're sending it yourself, so
-  it doesn't wait on Approvals, but a rule that blocks **Answer a customer on Slack** still blocks it.
+  it doesn't wait for approval, but a rule that blocks **Answer a customer on Slack** still blocks it.
 
 Either one closes the task the bot made for that question. Once it's in the FAQ, the question
 leaves the **No answer** list.

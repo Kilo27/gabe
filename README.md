@@ -132,11 +132,12 @@ as nothing is running; "Ask first" waits for **Update now**.
   `repo`, `branch`, `auto` and `check_every_hours`. The install log is
   `data/updates/update.log`.
 
-Home is **Agents**: a live map of who hands work to whom, each agent's actions today on a
-timeline, and controls per agent (give it a job, pause/resume, set what it may do, approve
-its requests). "Request an agent" has Gabe propose a new specialist for a role; you edit and
-approve it before it's added. Other screens: Today, Approvals, Tasks, Inbox, Notes, Activity,
-Settings.
+The app has six screens: **Today** (what needs you, decided in place; the brief, calendar and
+email), **Ask Gabe**, **Tasks**, **Activity** (what each agent did, with a timeline per agent),
+**Agents** (a live map of who hands work to whom and controls per agent: pause/resume, set
+what it may do, approve its requests) and **Settings**. The ask bar at the top of every page
+sends a question to Gabe or a job to any agent. "Request an agent" has Gabe propose a new
+specialist for a role; you edit and approve it before it's added.
 
 For UI work: `gabe web --no-open` and `cd web && npm run dev` (proxies `/api`), against the
 repo's `config/gabe.yaml`. Settings edits that file in place and keeps the original as

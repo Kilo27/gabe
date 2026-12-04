@@ -8,6 +8,7 @@ import { api, native, type Decision, type Job, type ProviderKind, type ProviderR
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
 import SlackWatchPage from "./SlackWatch";
+import { NotesList } from "../components/NotesList";
 
 const TABS = [
   ["company", "Company"],
@@ -15,6 +16,7 @@ const TABS = [
   ["rules", "Approval rules"],
   ["connections", "Connections"],
   ["playbooks", "Playbooks"],
+  ["notes", "What Gabe knows"],
   ["advanced", "Advanced"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -653,6 +655,10 @@ function ConnectionsTab({ s }: { s: Settings }) {
   return <><Email s={s} /><Calendar s={s} /><SlackWatchPage /><Connections s={s} /></>;
 }
 
+function NotesTab(_: { s: Settings }) {
+  return <NotesList />;
+}
+
 function Advanced({ s }: { s: Settings }) {
   return <><Model s={s} /><Customize s={s} /><UpdatesTab /></>;
 }
@@ -663,7 +669,7 @@ export default function SettingsPage() {
   const tabs = useRef<HTMLElement>(null);
   useEffect(() => { tabs.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
   if (MOVED[tab]) return <Navigate to={MOVED[tab]} replace />;
-  const Body = { company: Company, brief: Brief, rules: Rules, connections: ConnectionsTab, playbooks: Playbooks, advanced: Advanced }[tab as Tab] ?? Company;
+  const Body = { company: Company, brief: Brief, rules: Rules, connections: ConnectionsTab, playbooks: Playbooks, notes: NotesTab, advanced: Advanced }[tab as Tab] ?? Company;
   return (
     <>
       <PageHeader area="settings" actions={<ThemeSwitch />} />

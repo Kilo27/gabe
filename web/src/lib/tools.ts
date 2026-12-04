@@ -96,6 +96,12 @@ export const TOOLS: Record<string, ToolInfo> = {
   delete_playbook: { label: "Delete a playbook", area: "settings", past: (i) => `Deleted the ${i?.name ?? ""} playbook`, ask: "delete a playbook" },
 };
 
+/** Actions that only look something up. Activity folds these away unless "Every step" is chosen. */
+export const LOOKUPS = new Set([
+  "get_current_time", "recall", "list_tasks", "search_email", "read_email", "open_email_link", "list_events",
+  "find_free_time", "list_schedules", "search_faq", "slack_messages", "read_slack_thread",
+]);
+
 export function tool(name: string): ToolInfo {
   return TOOLS[name] ?? { label: humanize(name), area: "neutral", past: () => humanize(name), ask: humanize(name).toLowerCase() };
 }
