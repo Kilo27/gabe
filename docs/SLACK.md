@@ -49,6 +49,8 @@ shows in the app's conversation list, titled *Slack · …*, with what Gabe did.
   heard. Anyone else gets a short no, or goes to the FAQ bot if that's on.
 - Actions that need an OK, and questions Gabe asks, wait in the app as usual; Slack gets
   *Waiting for an OK in the Gabe app.* A message sent while Gabe is still working is taken next.
+- **What Gabe can share** limits what goes into its Slack replies and the messages it sends as
+  you. It applies to everyone, except you in your own DM with Gabe. Empty: no limit.
 - It runs while the Gabe app is open (`gabe slack` on its own runs only the FAQ bot).
 - Gabe reacts 👀 when it picks a message up (needs `reactions:write`: reinstall an app made from
   an older manifest).
@@ -69,6 +71,8 @@ integrations:
         enabled: true
         people: [U0123ABCD]      # Slack member IDs; the user token's owner is always included
         channels: []             # empty: any channel Gabe is in (when @mentioned)
+        share: |                 # what Gabe may share in Slack (Settings → What Gabe can share)
+          Meeting times and who's attending. Not email contents or pay.
       # user_token: "${ACME_SLACK_USER_TOKEN}"   # instead of SLACK_USER_TOKEN / the keychain
 policy:
   tools:

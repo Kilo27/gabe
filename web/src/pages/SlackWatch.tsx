@@ -110,6 +110,25 @@ function Watch({ d }: { d: SlackWatch }) {
   );
 }
 
+function Share({ d }: { d: SlackWatch }) {
+  const [share, setShare] = useState(d.chat.share ?? "");
+  const save = useSlack((body: unknown) => api.put<SlackWatch>("/api/slack/chat", body), "Saved");
+  return (
+    <>
+      <Field label="Allowed to share">
+        <textarea className="textarea" rows={5} value={share} onChange={(e) => setShare(e.target.value)} aria-label="Allowed to share"
+          placeholder={"Meeting times and who's attending\nProject status from #ops\nNot: email contents, pay, anything from HR"} />
+      </Field>
+      <div className="row">
+        <button className="btn btn-primary" disabled={save.isPending || share.trim() === (d.chat.share ?? "")}
+          onClick={() => save.mutate({ share: share.trim() })}>
+          {save.isPending && <Loader2 size={15} className="spin" />} Save
+        </button>
+      </div>
+    </>
+  );
+}
+
 function BotStatus({ d }: { d: SlackWatch }) {
   const st = d.bot.status;
   if (!d.bot.bot_token_set || !d.bot.app_token_set) return <Chip hue="approvals">Needs tokens</Chip>;
@@ -201,6 +220,10 @@ export default function SlackWatchPage() {
       <section className="panel" data-area="settings">
         <div className="panel-head"><span className="swatch" /><h2>Gabe in Slack</h2></div>
         <div className="panel-pad stack"><Chat d={d} /></div>
+      </section>
+      <section className="panel" data-area="settings">
+        <div className="panel-head"><span className="swatch" /><h2>What Gabe can share</h2></div>
+        <div className="panel-pad stack"><Share d={d} /></div>
       </section>
       <section className="panel" data-area="settings">
         <div className="panel-head"><span className="swatch" /><h2>What to watch</h2></div>
