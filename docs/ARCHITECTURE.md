@@ -147,7 +147,15 @@ with a note). Ones still waiting when the app quits are kept: the chat is resume
 when it asks for the same action again, picks up that approval or the decision made meanwhile;
 what the resumed run never asks for again is expired. Standing approvals (`policy.exceptions`,
 offered after three unchanged yeses to the same agent, action and people) turn an `ask` into a
-yes for those people only; `deny` still wins.
+yes for those people only; `deny` still wins. In the packaged Mac app, a notification for a
+simple yes/no (meetings, invitations, tasks) has Approve and Open buttons; Approve asks for
+the Mac's password or Touch ID first, and emails and Slack answers only get Open.
+
+**Follow-ups** (`gabe/followups.py`, `data/web/followups.json`). After the brief is written, the
+briefing writer lists its follow-ups (reply, task, prepare) as JSON; email sorting adds a reply
+follow-up for each email that needs an answer, and up to five replies get a draft written by
+the read-only briefing writer. They wait in Needs you until a person sends, saves, adds or
+dismisses them; a person's send goes through the email connection's own action and is audited.
 
 ## Roadmap
 

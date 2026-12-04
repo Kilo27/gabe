@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 
 from gabe import schedules
 from gabe.app import team_skills
+from gabe.followups import FollowUps, email_item, from_brief, write_draft
 from gabe.briefing import DAYS, BriefingSettings, build_briefer, company_tz, email_briefing, next_run, run_briefing
 from gabe.claude_code import find_claude, open_in_terminal
 from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService, faq_on as slack_faq_on
@@ -375,6 +376,22 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             bad("There's no brief for that day.", 404)
         return {"date": date, "text": p.read_text()}
 
+    followups = FollowUps(state.web_dir / "followups.json")
+
+    def draft_replies(cfg, items: list[dict[str, Any]], on_event=None) -> int:
+        """Write a reply draft for each new reply follow-up (at most 5 per run)."""
+        n = 0
+        for it in [i for i in items if i["kind"] == "reply" and i.get("email")][:5]:
+            try:
+                d = write_draft(it, build_briefer(cfg, on_event=on_event or (lambda k, x: None)).send)
+            except Exception:
+                log.exception("couldn't draft a reply for %s", it["id"])
+                continue
+            if d:
+                followups.update(it["id"], draft=d)
+                n += 1
+        return n
+
     @app.post("/api/briefs/run")
     def run_brief():
         cfg = state.config()
@@ -392,6 +409,11 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             state.track("start", {"agent": name})
             try:
                 text, path = run_briefing(cfg, on_event=on_event)
+                try:  # the brief's follow-ups land in Needs you; a failure here never loses the brief
+                    added = followups.add(from_brief(text, build_briefer(cfg, on_event=on_event).send))
+                    draft_replies(cfg, added, on_event)
+                except Exception:
+                    log.exception("couldn't read follow-ups from the brief")
             finally:
                 state.track("end", {"agent": name})
             return {"date": path.stem}
@@ -843,10 +865,80 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                     found[it["id"]] = {"category": it["category"], "owner": it.get("owner") or "",
                                        "reason": it.get("reason") or "", "sorted": now()}
             triage_store.update(lambda d: d["items"].update(found))
-            return {"sorted": len(found)}
+            by_id = {m.get("id"): m for m in msgs}
+            added = followups.add([email_item(by_id[i], f["reason"]) for i, f in found.items()
+                                   if f["category"] == "reply" and i in by_id])
+            return {"sorted": len(found), "drafts": draft_replies(cfg, added)}
 
         return state.start_job("triage", go, label="Inbox sorting", fixable=True,
                                request="Sort the unread emails into needs a reply, FYI, or ignore.")
+
+    # -- follow-ups (Needs you) ------------------------------------------------
+
+    def followup_or_404(fid: str) -> dict[str, Any]:
+        it = followups.get(fid)
+        if not it or it["status"] != "open":
+            bad("That follow-up has already been dealt with.", 404)
+        return it
+
+    def reply_fields(payload: dict) -> tuple[list[str], str, str]:
+        to = [str(x).strip() for x in (payload.get("to") or []) if str(x).strip()]
+        subject, body = str(payload.get("subject") or "").strip(), str(payload.get("body") or "").strip()
+        if not to or not body:
+            bad("A reply needs someone to send it to and some text.")
+        return to, subject, body
+
+    @app.get("/api/followups")
+    def list_followups():
+        return list(reversed(followups.open()))
+
+    @app.post("/api/followups/{fid}")
+    def close_followup(fid: str, payload: dict = Body(default={})):
+        followup_or_404(fid)
+        status = "dismissed" if payload.get("action") == "dismiss" else "done"
+        return followups.close(fid, status)
+
+    @app.put("/api/followups/{fid}/draft")
+    def save_followup_draft(fid: str, payload: dict = Body(...)):
+        followup_or_404(fid)
+        to, subject, body = reply_fields(payload)
+        return followups.update(fid, draft={"to": to, "subject": subject, "body": body})
+
+    def mail_action(tool_name: str, it: dict[str, Any], payload: dict) -> dict[str, Any]:
+        """Send or save the reply as a person would, through the email connection's own action."""
+        to, subject, body = reply_fields(payload)
+        t = registry().get(tool_name)
+        if not t:
+            bad("Email isn't connected. Connect it in Settings → Connections.")
+        mail = it.get("email") or {}
+        args: dict[str, Any] = {"to": to, "subject": subject, "body": body}
+        props = (t.input_schema or {}).get("properties", {})
+        if mail.get("id") and "reply_to_id" in props:
+            args["reply_to_id"] = mail["id"]
+        if mail.get("account") and "account" in props:
+            args["account"] = mail["account"]
+        try:
+            t.run(args)
+        except Exception as e:
+            bad(friendly_error(e))
+        person_audit(tool_name, {"to": to, "subject": subject})
+        return followups.close(it["id"])
+
+    @app.post("/api/followups/{fid}/send")
+    def send_followup(fid: str, payload: dict = Body(...)):
+        return mail_action("send_email", followup_or_404(fid), payload)
+
+    @app.post("/api/followups/{fid}/gmail-draft")
+    def gmail_draft_followup(fid: str, payload: dict = Body(...)):
+        return mail_action("draft_email", followup_or_404(fid), payload)
+
+    @app.post("/api/followups/{fid}/redraft")
+    def redraft_followup(fid: str):
+        it = followup_or_404(fid)
+        if not it.get("email"):
+            bad("Only an email follow-up has a reply to draft.")
+        cfg = state.config()
+        return state.start_job("followup-draft", lambda: {"drafted": draft_replies(cfg, [it])})
 
     # -- settings --------------------------------------------------------------
 
