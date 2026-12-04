@@ -30,7 +30,7 @@ from gabe.slack_chat import ChatBridge, ChatSettings, SlackChat, SlackChatServic
 from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService, WatchSettings as _WatchSettings
 from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
-from gabe.policy import Decision, Declined, Policy
+from gabe.policy import Decision, Declined, Policy, people, standing_offer
 from gabe.tools.registry import Risk, Tool, ToolRegistry
 from gabe.updater import TOKEN_NAME, UpdateError, Updater, UpdateSettings
 from gabe.web.state import WebState, check_args, friendly_error, new_id, now
@@ -521,9 +521,11 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             if err:
                 bad(f"That edit isn't valid: {err}.")
         try:
-            return state.approvals.decide(aid, approve, args, str(payload.get("note", "")).strip(), PERSON)
+            rec = state.approvals.decide(aid, approve, args, str(payload.get("note", "")).strip(), PERSON)
         except ValueError as e:
             bad(str(e), 409)
+        exceptions = (state.config().policy or {}).get("exceptions") or []
+        return {**rec, "offer": standing_offer(state.approvals.all(), exceptions, rec)}
 
     # -- tasks attached to a request ------------------------------------------------
 
@@ -867,6 +869,12 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 tools.append(t)
         if any(i.name == "faq" for i in cfg.integrations):
             tools.append(REPLY_TOOL)
+        from gabe.app import HIRE
+        from gabe.schedules import schedule_tools
+        have = {t.name for t in tools}
+        if HIRE not in have:  # so "Adds a new agent" has a rule to set
+            tools.append(Tool(HIRE, "", {}, lambda **k: None, Risk.WRITE, "team", ask_first=True))
+        tools += [t for t in schedule_tools(cfg, created_by=cfg.assistant_name) if t.name not in have]
         for t in tools:
             source = "tool" if t.name in tools_cfg else "integration" if t.integration in integ_cfg else "default"
             rows.append({"name": t.name, "risk": t.risk.value, "integration": t.integration,
@@ -921,6 +929,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 "defaults": {r.value: d.value for r, d in Policy.from_config(cfg.policy).defaults.items()},
                 "tools": rules,
                 "integrations": (raw.get("policy") or {}).get("integrations") or {},
+                "exceptions": (raw.get("policy") or {}).get("exceptions") or [],
             },
             "all_tools": team_skills(cfg),
             "provider": provider,
@@ -995,6 +1004,36 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
         state.edit_config(fn)
         person_audit("edit_settings", {"section": "policy"})
+        return settings()
+
+    @app.post("/api/settings/exceptions")
+    def add_exception(payload: dict = Body(...)):
+        agent, tool_name = str(payload.get("agent") or ""), str(payload.get("tool") or "")
+        who = people({"to": payload.get("people") or []})
+        if not agent or not tool_name or not who:
+            bad("Say which agent, action and people this is for.")
+
+        def fn(raw):
+            p = raw.setdefault("policy", {}) or {}
+            ex = [e for e in p.get("exceptions") or []
+                  if not (e.get("agent") == agent and e.get("tool") == tool_name and set(e.get("people") or []) <= set(who))]
+            ex.append({"id": new_id(), "agent": agent, "tool": tool_name, "people": who})
+            p["exceptions"] = ex
+            raw["policy"] = p
+
+        state.edit_config(fn)
+        person_audit("edit_settings", {"section": "stop asking", "agent": agent, "action": tool_name})
+        return settings()
+
+    @app.delete("/api/settings/exceptions/{eid}")
+    def remove_exception(eid: str):
+        def fn(raw):
+            p = raw.get("policy") or {}
+            p["exceptions"] = [e for e in p.get("exceptions") or [] if e.get("id") != eid]
+            if not p["exceptions"]:
+                del p["exceptions"]
+        state.edit_config(fn)
+        person_audit("edit_settings", {"section": "stop asking", "removed": eid})
         return settings()
 
     @app.post("/api/claude-code/open")
@@ -1933,17 +1972,18 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 "id": m.id, "name": m.name, "log_name": m.name, "kind": "member", "role": m.job,
                 "instructions": m.instructions, "tools": [t for t in (m.skills or all_tools) if t in all_tools] + (["delegate"] if team.reports(m.id) else []),
                 "all_tools": m.skills is None, "paused": not m.active, "held": m.active and not team.is_working(m.id),
-                "rules": {}, "reports_to": m.reports_to, "freedom": m.freedom, "model": m.model,
+                "rules": dict(m.rules), "reports_to": m.reports_to, "freedom": m.freedom, "model": m.model,
             })
         for r in rows:
             p = pol
             if r["kind"] == "member":
-                p = pol.restricted(FREEDOM_LEVELS[r["freedom"]].ceiling)
-            r["decisions"] = {}
+                p = team.get(r["id"]).policy(pol)
+            r["decisions"], r["company"] = {}, {}
             for name in r["tools"]:
                 t = reg.get(name) or (find_tool("delegate") if name == "delegate" else None)
                 if t:
                     r["decisions"][name] = "allow" if r["kind"] == "briefing" else p.decide(t).value
+                    r["company"][name] = pol.decide(t).value
         return rows
 
     def agent_or_404(cfg, aid: str) -> dict[str, Any]:
@@ -1998,7 +2038,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                           "problems": sum(1 for i in items if i["outcome"] != "ok"), "total": len(items)}
         return {"day": day, "today": today_str(), "agents": rows, "timeline": timeline,
                 "request": state.job("agent_request"),
-                "freedom_levels": [{"key": f.key, "label": f.label, "explanation": f.explanation}
+                "freedom_levels": [{"key": f.key, "label": f.label, "explanation": f.explanation,
+                                    "ceiling": {r.value: d.value for r, d in f.ceiling.items()}}
                                    for f in FREEDOM_LEVELS.values()]}
 
     @app.post("/api/agents/{aid}/pause")
@@ -2049,6 +2090,10 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         model = payload.get("model", existing.model if existing else None) or None
         if model is not None and model not in MODEL_TIERS:
             bad("Unknown model.")
+        rules = payload.get("rules", existing.rules if existing else {}) or {}
+        if any(v not in ("ask", "deny", "") for v in rules.values()):
+            bad("An agent's own rules can only be ask or never.")
+        rules = {k: v for k, v in rules.items() if v}
         return Member(
             id=existing.id if existing else make_id(str(payload.get("id") or name), {m.id for m in team.members}),
             name=name,
@@ -2056,6 +2101,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             instructions=str(payload.get("instructions", existing.instructions if existing else "")).strip(),
             reports_to=str(payload.get("reports_to", existing.reports_to if existing else CHIEF_ID)) or CHIEF_ID,
             skills=skills, freedom=freedom, active=existing.active if existing else True, model=model,
+            rules=rules,
         )
 
     @app.post("/api/agents")

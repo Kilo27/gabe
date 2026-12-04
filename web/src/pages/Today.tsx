@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CheckCircle2, Clock, FileText, Loader2, Mail, OctagonAlert, RefreshCw, Send, ShieldCheck, Sparkles, Users, Video,
+  AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CheckCircle2, Clock, FileText, Loader2, Mail, MessageCircleQuestion, OctagonAlert, RefreshCw, Send, ShieldCheck, Sparkles, Users, Video,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, native, type Approval, type AuditRow, type CalendarEvent, type CalendarStatus, type Job, type Session } from "../api";
+import { api, native, type Approval, type CalendarEvent, type CalendarStatus, type Email, type EmailStatus, type Job, type Session, type Triage } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { useOverview } from "../components/Shell";
-import { Chip, Empty, Markdown, Notice, PageHeader, Skeleton, SkeletonList, useToast } from "../components/ui";
-import { clock, greeting, longDate, plural } from "../lib/format";
-import { ActivityRow } from "./Activity";
+import { Chip, Empty, Markdown, Notice, PageHeader, Segmented, Skeleton, SkeletonList, useToast } from "../components/ui";
+import { clock, greeting, longDate, plural, when } from "../lib/format";
+import { MailReader, shortDate } from "../components/MailReader";
+import { senderName } from "../lib/format";
+import { humanize, tool } from "../lib/tools";
 
 const SUGGESTIONS = ["What's overdue?", "Summarise today's email", "Find time to meet with…", "What did we decide about…"];
 
@@ -57,18 +59,17 @@ export function AskBox({ autoFocus, compact }: { autoFocus?: boolean; compact?: 
   );
 }
 
-const INLINE_APPROVALS = 3;
-
+/** Waiting approvals and questions: the first is open to decide in place, the rest are one line each. */
 function NeedsYou() {
   const { data, isLoading } = useOverview();
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api.get<Approval[]>("/api/approvals"), refetchInterval: 4000 });
+  const [openId, setOpenId] = useState<string | null>(null);
   if (isLoading || !data) return <div className="panel"><SkeletonList rows={3} /></div>;
   const t = data.tasks;
   const pending = (approvals.data ?? []).filter((a) => a.status === "pending");
-  const inline = pending.slice(0, INLINE_APPROVALS);
+  const open = pending.find((a) => a.id === openId) ?? pending[0];
+  const others = pending.filter((a) => a !== open);
   const rows: { hue: string; icon: any; text: string; to: string; cta: string }[] = [];
-  const rest = data.approvals_pending - inline.length;
-  if (rest > 0) rows.push({ hue: "approvals", icon: ShieldCheck, text: inline.length ? `${plural(rest, "more thing")} waiting for your OK` : `${plural(rest, "thing")} ${rest === 1 ? "is" : "are"} waiting for your OK`, to: "/approvals", cta: "Review" });
   if (t.overdue) rows.push({ hue: "danger", icon: AlertTriangle, text: `${plural(t.overdue, "task")} ${t.overdue === 1 ? "is" : "are"} overdue`, to: "/tasks?due=overdue", cta: "See them" });
   if (t.due_today) rows.push({ hue: "tasks", icon: Clock, text: `${plural(t.due_today, "task")} due today`, to: "/tasks?due=today", cta: "See them" });
   if (t.blocked) rows.push({ hue: "danger", icon: OctagonAlert, text: `${plural(t.blocked, "task")} ${t.blocked === 1 ? "is" : "are"} blocked`, to: "/tasks?status=blocked", cta: "Unblock" });
@@ -81,24 +82,38 @@ function NeedsYou() {
       <div className="panel-head" data-area="approvals">
         <span className="swatch" />
         <h2 id="needs-you">Needs you</h2>
-        {data.approvals_pending > 0 && <span className="head-count" aria-label={`${data.approvals_pending} waiting for your OK`}>{data.approvals_pending}</span>}
-        <span className="spacer" />
-        <Link to="/approvals" className="btn btn-ghost btn-sm">Approvals <ArrowRight size={15} /></Link>
+        {pending.length > 0 && <span className="head-count" aria-label={`${pending.length} waiting for you`}>{pending.length}</span>}
       </div>
-      {inline.length > 0 && (
+      {open && (
         <div className="needs-approvals">
-          {inline.map((a) => <ApprovalCard key={a.id} a={a} compact />)}
+          <ApprovalCard key={open.id} a={open} />
         </div>
       )}
-      {rows.length === 0 && inline.length === 0 ? (
+      {pending.length === 0 && rows.length === 0 ? (
         <div className="caught-up" data-area="tasks">
           <CheckCircle2 size={22} />
           <div>
             <strong>You're all caught up.</strong>
           </div>
         </div>
-      ) : rows.length > 0 && (
+      ) : (others.length > 0 || rows.length > 0) && (
         <ul className="needs">
+          {others.map((a) => {
+            const q = a.kind === "question";
+            const who = a.agent && a.agent !== "Gabe" ? humanize(a.agent) : data.assistant;
+            return (
+              <li key={a.id} data-area={q ? "ask" : "approvals"}>
+                <button type="button" onClick={() => setOpenId(a.id)}>
+                  <span className="needs-icon">{q ? <MessageCircleQuestion size={18} /> : <ShieldCheck size={18} />}</span>
+                  <span className="grow">
+                    {q ? a.args.question : `${who} wants to ${tool(a.tool).ask}`}
+                    <span className="needs-sub">{q ? `Question from ${who}` : a.session_title || when(a.created)}</span>
+                  </span>
+                  <span className="needs-cta">{q ? "Answer" : "Review"} <ArrowRight size={15} /></span>
+                </button>
+              </li>
+            );
+          })}
           {rows.map((r) => (
             <li key={r.text} data-area={r.hue}>
               <Link to={r.to}>
@@ -113,6 +128,96 @@ function NeedsYou() {
     </section>
   );
 }
+
+type InboxData = { status: EmailStatus; messages: Email[]; triage: Record<string, Triage>; job?: Job | null };
+type MailFilter = "reply" | "all";
+
+/** Email that needs a reply, sorted by Inbox triage. Opens in a sheet to draft the reply. */
+function EmailPanel() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [filter, setFilter] = useState<MailFilter>("reply");
+  const [open, setOpen] = useState<Email | null>(null);
+  const { data: ov } = useOverview();
+  const on = ov?.email.state === "connected";
+  const { data, isLoading } = useQuery({ queryKey: ["inbox"], queryFn: () => api.get<InboxData>("/api/inbox"), refetchInterval: 60000, enabled: on });
+  const job = useQuery({
+    queryKey: ["job", "triage"],
+    queryFn: () => api.get<Job>("/api/jobs/triage"),
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 2000 : false),
+    enabled: on,
+  });
+  const sorting = job.data?.status === "running";
+  useEffect(() => {
+    if (job.data?.status === "done") qc.invalidateQueries({ queryKey: ["inbox"] });
+  }, [job.data?.status, qc]);
+  const sort = useMutation({
+    mutationFn: () => api.post<Job>("/api/inbox/triage", { messages: data?.messages ?? [] }),
+    onSuccess: (j) => qc.setQueryData(["job", "triage"], j),
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  if (!on) return null;
+  const msgs = data?.messages ?? [];
+  const tri = data?.triage ?? {};
+  const reply = msgs.filter((m) => tri[m.id]?.category === "reply");
+  const unsorted = msgs.filter((m) => !tri[m.id]).length;
+  const shown = filter === "reply" ? reply : msgs;
+  const many = new Set(msgs.map((m) => m.account).filter(Boolean)).size > 1;
+
+  return (
+    <section className="panel" data-area="inbox" aria-labelledby="email-title">
+      <div className="panel-head">
+        <span className="swatch" />
+        <h2 id="email-title">Email</h2>
+        <span className="spacer" />
+        {msgs.length > 0 && (
+          <button className="btn btn-ghost btn-sm" onClick={() => sort.mutate()} disabled={sorting || sort.isPending}>
+            {sorting ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />} {sorting ? "Sorting…" : unsorted ? `Sort ${unsorted} new` : "Sort again"}
+          </button>
+        )}
+      </div>
+      {job.data?.status === "error" && <div className="panel-pad"><Notice hue="danger" icon={AlertTriangle} title="Sorting failed">{job.data.error}</Notice></div>}
+      <div className="pad-y-8">
+        <Segmented<MailFilter> label="Show" value={filter} onChange={setFilter} options={[
+          { value: "reply", label: "Needs reply", count: reply.length },
+          { value: "all", label: "All", count: msgs.length },
+        ]} />
+      </div>
+      {isLoading ? <SkeletonList rows={3} /> : shown.length === 0 ? (
+        <p className="muted pad-y-16">{filter === "reply" ? "Nothing needs a reply." : "No email."}</p>
+      ) : (
+        <ul className="mail-list compact">
+          {shown.map((m) => {
+            const t = tri[m.id];
+            return (
+              <li key={m.id} data-unread={m.unread}>
+                <button className="mail-row" onClick={() => setOpen(m)}>
+                  <span className="mail-from">{senderName(m.from)}</span>
+                  <span className="mail-main">
+                    <span className="mail-subject">{m.subject || "(no subject)"}</span>
+                    {t?.reason && <span className="faint mail-snippet">{t.reason}</span>}
+                  </span>
+                  <span className="mail-meta">
+                    {filter === "all" && t && <Chip hue={MAIL_CAT[t.category].hue} dot>{MAIL_CAT[t.category].label}</Chip>}
+                    {many && m.account && <span className="chip" data-area="inbox" title={m.account}>{m.account.split("@")[0]}</span>}
+                    <span className="faint">{shortDate(m.date)}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {open && <MailReader m={open} onClose={() => setOpen(null)} />}
+    </section>
+  );
+}
+
+const MAIL_CAT: Record<Triage["category"], { label: string; hue: "approvals" | "inbox" | "neutral" }> = {
+  reply: { label: "Needs reply", hue: "approvals" },
+  fyi: { label: "FYI", hue: "inbox" },
+  ignore: { label: "Ignore", hue: "neutral" },
+};
 
 /** The brief's own "# Daily Briefing: <date>" line repeats the date picker above it. */
 const withoutTitle = (md: string) => md.replace(/^\s*# .*\n+/, "");
@@ -268,31 +373,6 @@ function Meetings() {
   );
 }
 
-function Recent() {
-  const { data, isLoading } = useQuery({
-    queryKey: ["activity", "recent"],
-    queryFn: () => api.get<{ rows: AuditRow[] }>("/api/activity?limit=6"),
-    refetchInterval: 8000,
-  });
-  return (
-    <section className="panel" data-area="activity" aria-labelledby="recent-title">
-      <div className="panel-head">
-        <span className="swatch" />
-        <h2 id="recent-title">Recent activity</h2>
-        <span className="spacer" />
-        <Link to="/activity" className="btn btn-ghost btn-sm">See all <ArrowRight size={15} /></Link>
-      </div>
-      {isLoading ? <SkeletonList rows={3} /> : !data?.rows.length ? (
-        <p className="muted pad-16">Nothing yet.</p>
-      ) : (
-        <ul className="activity-list">
-          {data.rows.map((r, i) => <ActivityRow key={i} row={r} compact />)}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 export default function Today() {
   return (
     <>
@@ -304,14 +384,7 @@ export default function Today() {
         </div>
         <div className="stack">
           <Meetings />
-          <section className="panel" aria-labelledby="ask-title" data-area="ask">
-            <div className="panel-head">
-              <span className="swatch" />
-              <h2 id="ask-title">Ask Gabe</h2>
-            </div>
-            <div className="panel-pad"><AskBox compact /></div>
-          </section>
-          <Recent />
+          <EmailPanel />
         </div>
       </div>
     </>

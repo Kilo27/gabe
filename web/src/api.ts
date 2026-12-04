@@ -107,7 +107,10 @@ export type Approval = {
   session_id: string; session_title: string; tool: string; risk: string; integration: string; description: string;
   args: Record<string, any>; original_args?: Record<string, any>; reason: string; note: string; edited: boolean;
   decided_by?: string; live?: boolean; agent?: string;
+  offer?: StandingOffer | null;
 };
+export type StandingOffer = { agent: string; tool: string; people: string[] };
+export type Standing = StandingOffer & { id: string };
 
 export type ActivityItem =
   | { kind: "tool"; agent: string; tool: string; input: any; outcome: string; ts: string }
@@ -135,7 +138,7 @@ export type Settings = {
   assistant_name: string;
   company: { name: string; timezone: string; profile: string; facts: Record<string, string> };
   briefing: { time: string; days: string[]; email_to: string[] };
-  policy: { defaults: Record<string, Decision>; tools: PolicyRow[]; integrations: Record<string, Decision> };
+  policy: { defaults: Record<string, Decision>; tools: PolicyRow[]; integrations: Record<string, Decision>; exceptions: Standing[] };
   delegates: { name: string; description: string; instructions: string; tools: string[] | null }[];
   all_tools: string[];
   provider: Record<string, any>;
@@ -159,13 +162,13 @@ export type AgentNow = { kind: "tool"; tool: string; input: any; outcome: string
 export type Agent = {
   id: string; name: string; log_name: string; kind: "chief" | "briefing" | "member"; role: string; instructions: string;
   tools: string[]; all_tools?: boolean; paused: boolean; held: boolean; freedom: string | null; model: string | null; model_in_use: string | null;
-  rules: Record<string, Decision>; decisions: Record<string, Decision>;
+  rules: Record<string, Decision>; decisions: Record<string, Decision>; company?: Record<string, Decision>;
   reports_to: string; status: AgentStatus; now: AgentNow | null; handed_by: string | null; session: string | null;
   waiting: string[]; asking?: boolean; never_used?: boolean; today: { done: number; problems: number; total: number };
 };
 export type TimelineItem = { ts: string; minute: number; tool: string; outcome: string; input: any };
 export type Proposal = { role: string; name: string; description: string; instructions: string; tools: string[]; reports_to: string; freedom: string; model: string | null };
-export type FreedomLevel = { key: string; label: string; explanation: string };
+export type FreedomLevel = { key: string; label: string; explanation: string; ceiling?: Record<string, Decision> };
 export type AgentsData = { day: string; today: string; agents: Agent[]; timeline: Record<string, TimelineItem[]>; request: (Job & { result?: Proposal }) | null; freedom_levels: FreedomLevel[] };
 
 export type FaqChannel = { id: string; name: string; private: boolean; member: boolean; members: number | null };

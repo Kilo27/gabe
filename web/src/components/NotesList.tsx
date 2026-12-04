@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotebookPen, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, type Note } from "../api";
-import { Chip, Empty, Field, PageHeader, Sheet, SkeletonList, useToast } from "../components/ui";
+import { Chip, Empty, Field, Sheet, SkeletonList, useToast } from "./ui";
 import { when } from "../lib/format";
 
 function NoteSheet({ note, onClose }: { note: Partial<Note>; onClose: () => void }) {
@@ -37,7 +37,8 @@ function NoteSheet({ note, onClose }: { note: Partial<Note>; onClose: () => void
   );
 }
 
-export default function Notes() {
+/** What Gabe knows: the notes it keeps. A tab in Settings. */
+export function NotesList() {
   const qc = useQueryClient();
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -51,12 +52,12 @@ export default function Notes() {
 
   return (
     <>
-      <PageHeader area="notes" actions={<button className="btn btn-primary" data-area="notes" onClick={() => setEditing({})}><Plus size={17} /> Add note</button>} />
       <div className="toolbar">
         <div className="search grow search-md">
           <Search size={16} />
           <input className="input" placeholder="Search notes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search notes" />
         </div>
+        <button className="btn btn-primary" data-area="notes" onClick={() => setEditing({})}><Plus size={17} /> Add note</button>
       </div>
       {isLoading ? <div className="panel"><SkeletonList rows={4} /></div> : !data?.length ? (
         <div className="panel">

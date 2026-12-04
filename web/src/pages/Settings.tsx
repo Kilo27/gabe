@@ -6,15 +6,17 @@ import { GoogleButton } from "../components/GoogleButton";
 import { ThemeSwitch } from "../components/Shell";
 import { api, native, type Decision, type Faq, type Job, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
-import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
+import { ASK_ROWS, DECISION_WORDS, RISK, common, humanize, tool } from "../lib/tools";
 import SlackWatchPage from "./SlackWatch";
+import { NotesList } from "../components/NotesList";
 
 const TABS = [
   ["company", "Company"],
   ["brief", "Daily brief"],
-  ["rules", "Approval rules"],
+  ["rules", "Ask me before"],
   ["connections", "Connections"],
   ["playbooks", "Playbooks"],
+  ["notes", "What Gabe knows"],
   ["advanced", "Advanced"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -116,13 +118,13 @@ function Brief({ s }: { s: Settings }) {
   );
 }
 
-function DecisionPick({ value, onChange, inherit }: { value: Decision | ""; onChange: (v: Decision | "") => void; inherit?: Decision }) {
+function DecisionPick({ value, onChange, inherit, label = "Rule" }: { value: Decision | ""; onChange: (v: Decision | "") => void; inherit?: Decision; label?: string }) {
   const opts: { value: Decision | ""; label: ReactNode }[] = (["allow", "ask", "deny"] as Decision[]).map((d) => ({
     value: d,
     label: <><span className="dot" data-area={DECISION_WORDS[d].area} /> {DECISION_WORDS[d].label}</>,
   }));
   if (inherit) opts.unshift({ value: "", label: `Default (${DECISION_WORDS[inherit].label})` });
-  return <Segmented label="Rule" value={value} onChange={onChange} options={opts} />;
+  return <Segmented label={label} value={value} onChange={onChange} options={opts} />;
 }
 
 function Rules({ s }: { s: Settings }) {
@@ -131,8 +133,64 @@ function Rules({ s }: { s: Settings }) {
     Object.fromEntries(s.policy.tools.filter((t) => t.source === "tool").map((t) => [t.name, t.decision])),
   );
   const save = useSave("/api/settings/policy");
+  const qc = useQueryClient();
+  const toast = useToast();
+  const unstand = useMutation({
+    mutationFn: (id: string) => api.del<Settings>(`/api/settings/exceptions/${id}`),
+    onSuccess: (r) => { qc.setQueryData(["settings"], r); toast("Removed", "settings"); },
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const rows = new Map(s.policy.tools.map((t) => [t.name, t]));
+  // What an action does when it has no rule of its own, with the type defaults as edited here.
+  const inherited = (name: string): Decision => {
+    const t = rows.get(name)!;
+    if (t.source === "integration" || (t.source === "default" && defaults[t.risk] === s.policy.defaults[t.risk])) return t.decision;
+    return defaults[t.risk];
+  };
+  const effective = (name: string) => tools[name] ?? inherited(name);
+  const commit = (d: Record<string, Decision>, t: Record<string, Decision>) => {
+    setDefaults(d);
+    setTools(t);
+    save.mutate({ defaults: d, tools: t });
+  };
+  const setGroup = (names: string[], v: Decision) => {
+    const next = { ...tools };
+    for (const n of names) {
+      delete next[n];
+      if (inherited(n) !== v) next[n] = v;
+    }
+    commit(defaults, next);
+  };
+
   return (
     <>
+      <Section title="Ask me before Gabe">
+        {ASK_ROWS.map((r) => {
+          const names = r.tools.filter((n) => rows.has(n));
+          if (!names.length) return null;
+          const value = common(names.map(effective));
+          return (
+            <div className="rule-row" key={r.label}>
+              <span className="dot" data-area={r.area} aria-hidden="true" />
+              <div className="grow"><strong>{r.label}</strong>{!value && <div className="faint">Mixed. Set each action below.</div>}</div>
+              <DecisionPick label={r.label} value={value} onChange={(v) => v && setGroup(names, v)} />
+            </div>
+          );
+        })}
+      </Section>
+      {s.policy.exceptions.length > 0 && (
+        <Section title="Stopped asking">
+          {s.policy.exceptions.map((e) => (
+            <div className="rule-row" key={e.id}>
+              <div className="grow">
+                <strong>{e.agent} can {tool(e.tool).ask} without asking</strong>
+                <div className="faint">For {e.people.join(", ")}</div>
+              </div>
+              <button className="btn btn-sm" onClick={() => unstand.mutate(e.id)} disabled={unstand.isPending}>Ask again</button>
+            </div>
+          ))}
+        </Section>
+      )}
       <Section title="By type of action">
         {(["read", "write", "external"] as const).map((r) => (
           <div className="rule-row" key={r}>
@@ -140,23 +198,24 @@ function Rules({ s }: { s: Settings }) {
               <strong>{RISK[r].label}</strong>
               <div className="faint">{RISK[r].help}</div>
             </div>
-            <DecisionPick value={defaults[r]} onChange={(v) => setDefaults({ ...defaults, [r]: v as Decision })} />
+            <DecisionPick label={RISK[r].label} value={defaults[r]} onChange={(v) => commit({ ...defaults, [r]: v as Decision }, tools)} />
           </div>
         ))}
       </Section>
-      <Section title="Specific actions" foot={<SaveBtn m={save} onClick={() => save.mutate({ defaults, tools })} />}>
+      <Section title="Every action">
         {s.policy.tools.map((t) => (
           <div className="rule-row" key={t.name}>
             <div className="grow">
               <strong>{tool(t.name).label}</strong>
             </div>
             <DecisionPick
+              label={tool(t.name).label}
               value={tools[t.name] ?? ""}
-              inherit={defaults[t.risk]}
+              inherit={inherited(t.name)}
               onChange={(v) => {
                 const next = { ...tools };
                 if (v) next[t.name] = v; else delete next[t.name];
-                setTools(next);
+                commit(defaults, next);
               }}
             />
           </div>
@@ -670,6 +729,10 @@ function ConnectionsTab({ s }: { s: Settings }) {
   return <><Email s={s} /><Calendar s={s} /><SlackWatchPage /><FaqBotSlack /><Connections s={s} /></>;
 }
 
+function NotesTab(_: { s: Settings }) {
+  return <NotesList />;
+}
+
 function Advanced({ s }: { s: Settings }) {
   return <><Model s={s} /><Customize s={s} /><UpdatesTab /></>;
 }
@@ -680,7 +743,7 @@ export default function SettingsPage() {
   const tabs = useRef<HTMLElement>(null);
   useEffect(() => { tabs.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
   if (MOVED[tab]) return <Navigate to={MOVED[tab]} replace />;
-  const Body = { company: Company, brief: Brief, rules: Rules, connections: ConnectionsTab, playbooks: Playbooks, advanced: Advanced }[tab as Tab] ?? Company;
+  const Body = { company: Company, brief: Brief, rules: Rules, connections: ConnectionsTab, playbooks: Playbooks, notes: NotesTab, advanced: Advanced }[tab as Tab] ?? Company;
   return (
     <>
       <PageHeader area="settings" actions={<ThemeSwitch />} />

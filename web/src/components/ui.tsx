@@ -92,11 +92,11 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; count?: number }[]; label: string }) {
+export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; count?: number; disabled?: boolean; title?: string }[]; label: string }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
       {options.map((o) => (
-        <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
+        <button key={o.value} type="button" aria-pressed={value === o.value} disabled={o.disabled} title={o.title} onClick={() => onChange(o.value)}>
           {o.label}
           {o.count !== undefined && <span className="count">{o.count}</span>}
         </button>
@@ -148,7 +148,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((text: string, hue: Hue = "tasks", action?: ToastAction) => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, text, hue, action }]);
-    setTimeout(() => dismiss(id), action ? 6000 : 4200);
+    setTimeout(() => dismiss(id), action ? 10000 : 4200);
   }, [dismiss]);
   return (
     <ToastCtx.Provider value={push}>

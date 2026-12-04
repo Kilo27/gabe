@@ -4,11 +4,8 @@ import { PageHeader } from "./components/ui";
 import { Shell } from "./components/Shell";
 import Activity from "./pages/Activity";
 import Agents from "./pages/Agents";
-import Approvals from "./pages/Approvals";
 import FaqBot from "./pages/FaqBot";
 import Chat from "./pages/Chat";
-import InboxPage from "./pages/Inbox";
-import Notes from "./pages/Notes";
 import SettingsPage from "./pages/Settings";
 import Tasks from "./pages/Tasks";
 import Today from "./pages/Today";
@@ -26,10 +23,11 @@ export default function App() {
         </>} />
         <Route path="/ask" element={<Chat />} />
         <Route path="/ask/:id" element={<Chat />} />
-        <Route path="/approvals" element={<Approvals />} />
+        {/* Pages folded into others; old addresses still land somewhere sensible. */}
+        <Route path="/approvals" element={<Navigate to="/" replace />} />
         <Route path="/tasks" element={<Tasks />} />
-        <Route path="/inbox" element={<InboxPage />} />
-        <Route path="/notes" element={<Notes />} />
+        <Route path="/inbox" element={<Navigate to="/" replace />} />
+        <Route path="/notes" element={<Navigate to="/settings/notes" replace />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/settings/:tab" element={<SettingsPage />} />

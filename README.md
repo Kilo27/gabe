@@ -133,11 +133,12 @@ as nothing is running; "Ask first" waits for **Update now**.
   `repo`, `branch`, `auto` and `check_every_hours`. The install log is
   `data/updates/update.log`.
 
-Home is **Agents**: a live map of who hands work to whom, each agent's actions today on a
-timeline, and controls per agent (give it a job, pause/resume, set what it may do, approve
-its requests). "Request an agent" has Gabe propose a new specialist for a role; you edit and
-approve it before it's added. Other screens: Today, Approvals, Tasks, Inbox, Notes, Activity,
-Settings.
+The app has six screens: **Today** (what needs you, decided in place; the brief, calendar and
+email), **Ask Gabe**, **Tasks**, **Activity** (what each agent did, with a timeline per agent),
+**Agents** (a live map of who hands work to whom and controls per agent: pause/resume, set
+what it may do, approve its requests) and **Settings**. The ask bar at the top of every page
+sends a question to Gabe or a job to any agent. "Request an agent" has Gabe propose a new
+specialist for a role; you edit and approve it before it's added.
 
 For UI work: `gabe web --no-open` and `cd web && npm run dev` (proxies `/api`), against the
 repo's `config/gabe.yaml`. Settings edits that file in place and keeps the original as
@@ -338,7 +339,8 @@ Controls, and how they combine:
 |---|---|
 | Working / Paused | A paused member, and everyone under them, gets no work. |
 | Skills | The tools a member may use. Skills from a connection that isn't set up are skipped and flagged on the page. |
-| Freedom level | `look_only` (can't change or send anything), `ask_first` (asks before any change), `standard` (asks before contacting anyone outside), `trusted` (company rules only). It can only make a member **more** careful than `policy:`, never less. |
+| Freedom level | `look_only` (can't change or send anything), `ask_first` (asks before any change), `standard` (asks before contacting anyone outside), `trusted` (shown as Company rules: no extra checks). It can only make a member **more** careful than `policy:`, never less. |
+| Rules | Per action, `ask` or `deny` on top of the freedom level (`rules:` in the team file, "Ask me before it" on the agent sheet). Stricter only. |
 | Model | `haiku`, `sonnet` or `opus`, mapped to model ids by `provider.tiers` (Claude 5.5 models by default). Left out (Default), its manager picks one for each job. |
 | Reports to | Only a member's manager can hand it work. Loops and chains deeper than 4 are refused. |
 

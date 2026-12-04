@@ -62,8 +62,9 @@ the model as tool errors with an instruction not to retry. Every attempt is audi
 Gabe. Every agent with active direct reports gets its own `delegate` tool whose enum
 lists only those reports, so work flows strictly down the org chart. Each hand-off
 builds a fresh `Agent` with the member's prompt (job, manager, its own roster), its
-skill subset, and `policy.restricted(freedom ceiling)`. The ceiling can only tighten a
-decision (`stricter()` of company rule and freedom level). Agents carry a `path`
+skill subset, and `member.policy(company)`: the freedom ceiling by risk plus the member's own
+per-action `rules`. Both can only tighten a decision (`stricter()` of company rule, freedom
+level and member rule). Agents carry a `path`
 (Gabe › Operations lead › Scheduler) that goes into every event and audit record.
 Validation refuses loops, unknown managers and chains deeper than `MAX_DEPTH` (4).
 Paused members drop out with their whole branch.
@@ -128,7 +129,7 @@ busy conversations first, at most 40 reads a scan, quiet DMs take turns), logs p
 to `data/slack/messages.json` (7 days), and, with `note_tasks`, asks a tool-less small model
 which messages hold work for the user (asked of them, or promised by them). Each becomes a task
 (`source: slack`, `slack_ref`, permalink), once, decided by the company's rule for `create_task`
-("ask" queues it in Approvals). A module lock stops the brief and the watcher reading the same
+("ask" queues it under Needs you). A module lock stops the brief and the watcher reading the same
 messages twice. The brief catches up first and gets the last 24 h as a `<slack>` block; the
 `slack` integration gives agents `slack_messages`, `read_slack_thread` and
 `send_slack_message` (external, `ask_first`; posted by the Gabe app's bot token, not the user's
@@ -153,7 +154,11 @@ tell members to own the outcome and follow through.
 **Desktop app.** The team is edited and watched from the app's Agents screen
 (`gabe/web/server.py`, `/api/agents`); see the README's Desktop app section. Approvals block
 the run's thread until someone decides in the app (approve, edit then approve, or decline
-with a note); ones still waiting when the app quits expire and Gabe is told no.
+with a note). Ones still waiting when the app quits are kept: the chat is resumed on start and,
+when it asks for the same action again, picks up that approval or the decision made meanwhile;
+what the resumed run never asks for again is expired. Standing approvals (`policy.exceptions`,
+offered after three unchanged yeses to the same agent, action and people) turn an `ask` into a
+yes for those people only; `deny` still wins.
 
 ## Roadmap
 

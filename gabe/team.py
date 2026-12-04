@@ -64,7 +64,7 @@ FREEDOM_LEVELS: dict[str, FreedomLevel] = {
         ),
         FreedomLevel(
             "trusted",
-            "Trusted",
+            "Company rules",
             "Follows the company rules only, with no extra checks. It can never do more than company policy allows.",
             {Risk.READ: _A, Risk.WRITE: _A, Risk.EXTERNAL: _A},
         ),
@@ -92,6 +92,12 @@ class Member:
     freedom: str = DEFAULT_FREEDOM
     active: bool = True
     model: str | None = None  # a MODEL_TIERS key; None = its manager picks one per job
+    rules: dict[str, str] = field(default_factory=dict)  # action -> ask | deny; only ever stricter
+
+    def policy(self, company):
+        """The company policy, made at least as strict as this member's freedom and rules."""
+        return company.restricted(self.freedom_level.ceiling,
+                                  {k: Decision(v) for k, v in self.rules.items()})
 
     @property
     def freedom_level(self) -> FreedomLevel:
@@ -207,6 +213,7 @@ _HEADER = """\
 # reports_to: "chief" means the member reports straight to Gabe.
 # skills: omit to allow every tool Gabe has. freedom: look_only | ask_first | standard | trusted
 # model: haiku | sonnet | opus. Omit to let its manager pick one for each job.
+# rules: per action, ask or deny. Only ever stricter than the company rules and freedom.
 """
 
 
@@ -223,6 +230,7 @@ def member_from_dict(raw: dict[str, Any], fallback_id: str | None = None) -> Mem
         freedom=str(freedom),
         active=bool(raw.get("active", True)),
         model=None if raw.get("model") in (None, "") else str(raw["model"]).lower(),
+        rules={str(k): str(v) for k, v in (raw.get("rules") or {}).items() if v in ("ask", "deny")},
     )
 
 
@@ -244,6 +252,8 @@ def save_team(path: Path, team: Team) -> None:
             del d["skills"]
         if d["model"] is None:
             del d["model"]
+        if not d["rules"]:
+            del d["rules"]
         members.append(d)
     body = yaml.safe_dump({"members": members}, sort_keys=False, allow_unicode=True, width=100)
     tmp = path.with_suffix(path.suffix + ".tmp")

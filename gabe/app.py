@@ -364,7 +364,7 @@ def build_gabe(
             provider=provider.for_tier(run_on),
             system=delegate_prompt(cfg, member, manager, team.reports(member.id), can_hire=hires),
             registry=with_delegation(registry, member.id, path, hires, run_on),
-            policy=policy.restricted(member.freedom_level.ceiling),
+            policy=member.policy(policy),
             approver=approver,
             audit=audit,
             on_event=on_event,

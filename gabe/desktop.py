@@ -242,7 +242,7 @@ class Notifier:
 
             def userNotificationCenter_didReceiveNotificationResponse_withCompletionHandler_(self, center, resp, handler):
                 ident = str(resp.notification().request().identifier())
-                notifier.open_path(notifier.targets.get(ident, "/approvals"))
+                notifier.open_path(notifier.targets.get(ident, "/"))
                 handler()
 
         self._center = UNUserNotificationCenter.currentNotificationCenter()
@@ -268,7 +268,7 @@ class Notifier:
         except Exception:
             return False
 
-    def notify(self, ident: str, title: str, body: str, path: str = "/approvals") -> None:
+    def notify(self, ident: str, title: str, body: str, path: str = "/") -> None:
         self.targets[ident] = path
         if self._center is not None:
             from UserNotifications import (UNMutableNotificationContent, UNNotificationRequest,
@@ -304,7 +304,7 @@ class Notifier:
         self._main(set_badge)
 
     def open_approvals(self) -> None:
-        self.open_path("/approvals")
+        self.open_path("/")
 
     def open_path(self, path: str) -> None:
         def front():
