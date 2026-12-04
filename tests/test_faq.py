@@ -375,6 +375,18 @@ def test_service_connects_acks_and_hands_events_to_the_bot(slack_cfg, monkeypatc
         time.sleep(0.02)
     assert web.posts[0]["text"] == "Email billing."
 
+    # The app's user events: every message goes to the listener; one the bot can't see (a DM
+    # between two people) stays away from the bot.
+    heard = []
+    svc.on_message = heard.append
+    posted = len(web.posts)
+    other = msg("refund?", channel="DOTHERS")
+    listener(clients[0], SimpleNamespace(envelope_id="e2", type="events_api", payload={
+        "event": other, "authorizations": [{"user_id": "UME", "is_bot": False}]}))
+    assert heard == [other]
+    time.sleep(0.3)
+    assert len(web.posts) == posted
+
     monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-2")
     svc.sync()
     assert clients[0].closed and len(clients) == 2

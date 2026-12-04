@@ -281,3 +281,64 @@ def test_packaged_app_uses_certifi_for_ssl(monkeypatch):
     monkeypatch.setenv("SSL_CERT_FILE", "/custom.pem")
     use_bundled_certs()
     assert os.environ["SSL_CERT_FILE"] == "/custom.pem"
+
+
+def test_a_message_event_reads_that_conversation_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "POKE_DELAY", 0.05)
+    path = make_cfg(tmp_path, slack={"note_tasks": False, "user_token": "xoxp-1"})
+    web = FakeUserSlack()
+    arrived, noted = [], []
+    svc = sw.SlackWatchService(lambda: load_config(path), reader_factory=lambda token: sw.SlackReader(web),
+                               on_arrived=arrived.append, on_tasks=noted.append)
+    assert svc.tick() is not None  # the first scan reads everything
+    web.calls.clear()
+
+    web.history["D1"].append({"ts": ts(0), "user": "UPRIYA", "text": "any update?"})
+    web.history["G1"].append({"ts": ts(0), "user": "UME", "text": "on my way"})
+    svc.poke({"type": "message", "channel": "D1", "user": "UPRIYA", "ts": web.history["D1"][-1]["ts"]})
+    svc.poke({"type": "message", "channel": "G1", "user": "UME"})
+    svc.poke({"type": "message", "subtype": "message_changed", "channel": "C1"})  # not a new message
+    svc.poke({"type": "message", "channel": "CNOTWATCHED", "user": "USAM"})
+    _wait(lambda: arrived)
+    # One read of the two conversations named, together; the user's own message doesn't count.
+    assert sorted(c for c, _ in web.calls) == ["D1", "G1"]
+    assert [[m["text"] for m in batch] for batch in arrived] == [["any update?"]]
+    assert svc.status()["live"]
+
+    # Nothing new: nothing to hand on.
+    svc.poke({"type": "message", "channel": "D1", "user": "UPRIYA"})
+    time.sleep(0.3)
+    assert len(arrived) == 1
+
+
+def test_manifest_asks_for_user_events(config_file, monkeypatch):
+    c = TestClient(create_app(config_file, run_schedules=False, run_slack=False))
+    manifest = json.loads(c.get("/api/slack").json()["manifest"])
+    assert manifest["settings"]["event_subscriptions"]["user_events"] == sw.USER_EVENTS
+
+
+def test_a_job_runs_when_a_slack_message_arrives(config_file, monkeypatch):
+    provider = ScriptedProvider([StepResult("Replied to Priya.", [], "done"),
+                                 StepResult("NOTHING TO REPORT", [], "done")])
+    orig = web_state.build_gabe
+    monkeypatch.setattr(web_state, "build_gabe", lambda cfg, **kw: orig(cfg, provider=provider, **kw))
+    c = TestClient(create_app(config_file, run_schedules=False, run_slack=False))
+    state = c.app.state.gabe
+    cfg = state.config()
+    timed = schedules.create(cfg, "Email check", "Check email.", every_minutes=30)
+    job = schedules.create(cfg, "Slack check", "Answer Slack queries.", every_minutes=60, on_slack_message=True)
+    assert job["when"] == "every hour, every day, and when a Slack message arrives"
+    assert [s["id"] for s in schedules.on_slack(cfg)] == [job["id"]]
+
+    msg = {"who": "Priya Shah", "where": "DM with Priya Shah", "text": "any update?"}
+    assert state.run_on_slack_message([msg]) == [job["id"]]
+    sid = schedules.list_all(cfg)[1]["session_id"]
+    _wait(lambda: c.get(f"/api/sessions/{sid}").json()["messages"][-1]["status"] == "done")
+    sent = [x for k, x in provider.log if k == "user"][-1]
+    assert sent.startswith("Answer Slack queries.")
+    assert "Started by a new Slack message from Priya Shah in DM with Priya Shah." in sent
+    assert schedules.list_all(cfg)[0]["runs"] == 0 and timed["id"] != job["id"]
+
+    # Turned off from the API: no longer runs on a message.
+    c.patch(f"/api/schedules/{job['id']}", json={"on_slack_message": False})
+    assert state.run_on_slack_message([msg]) == []

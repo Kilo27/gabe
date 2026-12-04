@@ -29,6 +29,19 @@ app does all of it.
 The status shows **Watching** with your name once it has read Slack. **Check now** reads it
 straight away; otherwise it checks every 15 minutes while the app is open.
 
+### Reading messages as they arrive
+
+With the bot connected too (the app and bot tokens under **Gabe in Slack**), Slack tells Gabe
+the moment a message arrives in your DMs, group DMs or watched channels, and Gabe reads that
+conversation within a couple of seconds instead of waiting for the next check. The status then
+says **live**. This needs the manifest's `user_events`: paste the current manifest over your
+app's and reinstall it.
+
+A recurring job can run on each new message too. Ask Gabe for it ("check Slack and answer
+queries as they come in"), and it sets the job's `on_slack_message`; the job then runs within
+seconds of a message from someone else, as well as on its timetable. A message that arrives
+while the job is still busy runs it again once it's done.
+
 ## Talk to Gabe in Slack
 
 DM Gabe, or @mention it in a channel it's in, and it takes the request as it would in the app:

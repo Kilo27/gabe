@@ -554,6 +554,7 @@ class WebState:
         self.resumed: list[dict[str, Any]] = []  # interrupted work picked up on this start
         self.jobs: dict[str, dict[str, Any]] = {}
         self.jobs_lock = threading.Lock()
+        self._slack_pending: dict[str, str] = {}  # schedule id -> why, for a run a busy job missed
         # Live view of who is doing what: agent log name -> {"working": n, "now": {...}, "session": id}
         self.live: dict[str, dict[str, Any]] = {}
         self.live_lock = threading.Lock()
@@ -712,6 +713,9 @@ class WebState:
         with its last run (say, waiting on an approval) skips this one."""
         cfg = self.config()
         started = []
+        if self._slack_pending and not cfg.paused:
+            pending, self._slack_pending = self._slack_pending, {}
+            self._run_slack_jobs(cfg, pending)
         for s in schedules.claim_due(cfg, at):
             if cfg.paused:
                 schedules.record_run(cfg, s["id"], None, ran=False)
@@ -723,7 +727,33 @@ class WebState:
                 schedules.record_run(cfg, s["id"], None, ran=False)
         return [x for x in started if x]
 
-    def run_schedule(self, s: dict[str, Any]) -> str | None:
+    def run_on_slack_message(self, messages: list[dict[str, Any]]) -> list[str]:
+        """New Slack messages from other people: run every job set to run on one. A job still busy
+        runs again once it's free (the recurring-jobs check retries it)."""
+        cfg = self.config()
+        if not messages:
+            return []
+        first = messages[0]
+        why = f"a new Slack message from {first.get('who', 'someone')} in {first.get('where', 'Slack')}"
+        if len(messages) > 1:
+            why = f"{len(messages)} new Slack messages ({why.removeprefix('a new Slack message ')} and more)"
+        return self._run_slack_jobs(cfg, {s["id"]: f"Started by {why}." for s in schedules.on_slack(cfg)})
+
+    def _run_slack_jobs(self, cfg: Config, why: dict[str, str]) -> list[str]:
+        started = []
+        for s in schedules.on_slack(cfg):
+            if s["id"] not in why:
+                continue
+            try:
+                if self.run_schedule(s, trigger=why[s["id"]]) is None:
+                    self._slack_pending[s["id"]] = why[s["id"]]
+                else:
+                    started.append(s["id"])
+            except Exception as e:
+                log.warning("recurring job %s (%s) didn't start on a Slack message: %s", s["name"], s["id"], e)
+        return started
+
+    def run_schedule(self, s: dict[str, Any], trigger: str = "") -> str | None:
         """Run one recurring job now, in its conversation. Returns the job's id, or None if
         it was skipped because its last run hasn't finished."""
         cfg = self.config()
@@ -740,7 +770,7 @@ class WebState:
             return None
         keep = self.KEEP_RUNS * 2
         self.sessions._store(sid).update(lambda d: d.update(messages=d.get("messages", [])[-keep:]))
-        self.sessions.send(sid, s["instruction"], auto=True, prompt=schedules.run_prompt(s))
+        self.sessions.send(sid, s["instruction"], auto=True, prompt=schedules.run_prompt(s, trigger))
         schedules.record_run(cfg, s["id"], sid, ran=True)
         return s["id"]
 
