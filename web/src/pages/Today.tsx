@@ -4,8 +4,9 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, native, type Approval, type CalendarEvent, type CalendarStatus, type Email, type EmailStatus, type Job, type Session, type Triage } from "../api";
+import { api, native, type Approval, type FollowUp, type CalendarEvent, type CalendarStatus, type Email, type EmailStatus, type Job, type Session, type Triage } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
+import { FOLLOW_UP, FollowUpCard } from "../components/FollowUpCard";
 import { useOverview } from "../components/Shell";
 import { Chip, Empty, Markdown, Notice, PageHeader, Segmented, Skeleton, SkeletonList, useToast } from "../components/ui";
 import { clock, greeting, longDate, plural, when } from "../lib/format";
@@ -63,12 +64,15 @@ export function AskBox({ autoFocus, compact }: { autoFocus?: boolean; compact?: 
 function NeedsYou() {
   const { data, isLoading } = useOverview();
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: () => api.get<Approval[]>("/api/approvals"), refetchInterval: 4000 });
+  const followups = useQuery({ queryKey: ["followups"], queryFn: () => api.get<FollowUp[]>("/api/followups"), refetchInterval: 15000 });
   const [openId, setOpenId] = useState<string | null>(null);
   if (isLoading || !data) return <div className="panel"><SkeletonList rows={3} /></div>;
   const t = data.tasks;
   const pending = (approvals.data ?? []).filter((a) => a.status === "pending");
-  const open = pending.find((a) => a.id === openId) ?? pending[0];
-  const others = pending.filter((a) => a !== open);
+  type Item = { id: string; a?: Approval; f?: FollowUp };
+  const items: Item[] = [...pending.map((a) => ({ id: a.id, a })), ...(followups.data ?? []).map((f) => ({ id: f.id, f }))];
+  const open = items.find((i) => i.id === openId) ?? items[0];
+  const others = items.filter((i) => i !== open);
   const rows: { hue: string; icon: any; text: string; to: string; cta: string }[] = [];
   if (t.overdue) rows.push({ hue: "danger", icon: AlertTriangle, text: `${plural(t.overdue, "task")} ${t.overdue === 1 ? "is" : "are"} overdue`, to: "/tasks?due=overdue", cta: "See them" });
   if (t.due_today) rows.push({ hue: "tasks", icon: Clock, text: `${plural(t.due_today, "task")} due today`, to: "/tasks?due=today", cta: "See them" });
@@ -82,14 +86,14 @@ function NeedsYou() {
       <div className="panel-head" data-area="approvals">
         <span className="swatch" />
         <h2 id="needs-you">Needs you</h2>
-        {pending.length > 0 && <span className="head-count" aria-label={`${pending.length} waiting for you`}>{pending.length}</span>}
+        {items.length > 0 && <span className="head-count" aria-label={`${items.length} waiting for you`}>{items.length}</span>}
       </div>
       {open && (
         <div className="needs-approvals">
-          <ApprovalCard key={open.id} a={open} />
+          {open.a ? <ApprovalCard key={open.id} a={open.a} /> : <FollowUpCard key={open.id} f={open.f!} />}
         </div>
       )}
-      {pending.length === 0 && rows.length === 0 ? (
+      {items.length === 0 && rows.length === 0 ? (
         <div className="caught-up" data-area="tasks">
           <CheckCircle2 size={22} />
           <div>
@@ -98,7 +102,23 @@ function NeedsYou() {
         </div>
       ) : (others.length > 0 || rows.length > 0) && (
         <ul className="needs">
-          {others.map((a) => {
+          {others.map(({ a, f }) => {
+            if (f) {
+              const k = FOLLOW_UP[f.kind];
+              return (
+                <li key={f.id} data-area={k.hue}>
+                  <button type="button" onClick={() => setOpenId(f.id)}>
+                    <span className="needs-icon"><k.icon size={18} /></span>
+                    <span className="grow">
+                      {f.title}
+                      <span className="needs-sub">{f.source === "brief" ? "From the brief" : "From your email"}{f.draft ? " · Draft ready" : ""}</span>
+                    </span>
+                    <span className="needs-cta">{k.cta} <ArrowRight size={15} /></span>
+                  </button>
+                </li>
+              );
+            }
+            if (!a) return null;
             const q = a.kind === "question";
             const who = a.agent && a.agent !== "Gabe" ? humanize(a.agent) : data.assistant;
             return (

@@ -109,6 +109,12 @@ export type Approval = {
   decided_by?: string; live?: boolean; agent?: string;
   offer?: StandingOffer | null;
 };
+export type FollowUp = {
+  id: string; source: "brief" | "email"; kind: "reply" | "task" | "prepare"; title: string; detail: string;
+  status: "open" | "done" | "dismissed"; created: string;
+  email?: { id: string; account: string; from: string; subject: string };
+  draft?: { to: string[]; subject: string; body: string };
+};
 export type StandingOffer = { agent: string; tool: string; people: string[] };
 export type Standing = StandingOffer & { id: string };
 

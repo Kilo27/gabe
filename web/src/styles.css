@@ -492,6 +492,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
 .approval-head > .grow { flex: 1 1 200px; }
 .approval-icon { width: 36px; height: 36px; border-radius: var(--radius); display: grid; place-items: center; background: var(--approvals); color: var(--on-fill); flex: none; }
 .approval:not([data-status="pending"]) .approval-icon { background: var(--sunken); color: var(--ink-2); }
+.approval.followup .approval-icon { background: var(--hue); color: var(--on-fill); }
 .approval-why { margin: 0 18px 14px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--sunken); color: var(--ink-2); font-size: var(--text-md); }
 .approval-body { padding: 0 18px 16px; }
 .approval-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 18px; border-top: 1px solid var(--line); background: color-mix(in oklab, var(--raised) 50%, var(--sunken)); }

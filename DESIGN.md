@@ -115,10 +115,12 @@ values computed at runtime (map positions, timeline offsets).
 
 Today is the home screen (`/`) and the only place approvals are decided (there is no Approvals
 page; `/approvals` and `/inbox` redirect here). "Needs you" (pink) opens the first waiting
-approval or question in full; the others are one row each (pink tile for approvals, blue for
-questions) that open in its place, followed by task and connection rows with a hue tile. Its
-count is the approvals waiting, shown only when there are some, and the same count sits on
-Today in the rail in pink. Left column: Needs you, Daily brief. Right column: Today's calendar,
+approval, question or follow-up in full; the others are one row each (pink tile for approvals,
+blue for questions, cyan for email replies, green for tasks, yellow for meetings to prepare)
+that open in its place, followed by task and connection rows with a hue tile. Follow-ups come
+from the brief and from email sorting: a reply carries an editable draft (Send, Save as draft,
+Dismiss), a task needs only an owner (Add task), a meeting hands Gabe the preparing. The head
+count is everything waiting there; the count on Today in the rail is the approvals alone. Left column: Needs you, Daily brief. Right column: Today's calendar,
 Email (cyan; "Needs reply" / "All" from Inbox triage, a "Sort" button, each email opens in a
 sheet to draft a reply). The brief's date appears once, in its picker; the brief's own title
 line is not rendered.

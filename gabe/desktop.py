@@ -211,13 +211,44 @@ def describe_request(rec: dict) -> tuple[str, str]:
     return f"{who} needs your OK", body
 
 
+APPROVE_ACTION = "approve"
+OPEN_ACTION = "open"
+APPROVAL_CATEGORY = "approval"
+NOTIFICATION_DECIDER = "You (notification)"
+# Approvable from the notification: actions whose notification says everything there is to
+# decide. An email or Slack answer needs its text read first, so those only get Open.
+SIMPLE_YES_NO = {"create_event", "update_event", "cancel_event", "respond_to_invite", "block_time",
+                 "create_task", "update_task"}
+
+
+def approvable(rec: dict) -> bool:
+    return rec.get("kind") != "question" and rec.get("tool") in SIMPLE_YES_NO
+
+
+def approve_from_notification(state, approval_id: str) -> bool:
+    """The Approve button on a notification: approve it as it stands, unless it was decided
+    meanwhile. Returns whether it was approved."""
+    rec = state.approvals.get(approval_id)
+    if not rec or rec.get("status") != "pending" or not approvable(rec):
+        return False
+    try:
+        state.approvals.decide(approval_id, True, None, "", NOTIFICATION_DECIDER)
+    except (ValueError, KeyError):
+        return False
+    state.audit().record(agent=NOTIFICATION_DECIDER, tool="approve", input={"action": rec.get("tool")},
+                         outcome="ok", error=False)
+    return True
+
+
 class Notifier:
     """macOS: Notification Center (in the packaged app) plus a Dock badge with the number
-    waiting. Clicking a notification brings Gabe forward on the Approvals page.
+    waiting. Clicking a notification brings Gabe forward on Today. An approval's notification
+    also has Approve (macOS asks for the Mac's password or Touch ID first) and Open buttons.
     Elsewhere, or when running from source, falls back to `osascript` / nothing."""
 
-    def __init__(self, window_getter) -> None:
+    def __init__(self, window_getter, on_approve=None) -> None:
         self._window = window_getter
+        self.on_approve = on_approve  # called with an approval id from the Approve button
         self.targets: dict[str, str] = {}  # notification id -> page to open when it's clicked
         self._center = None
         self._delegate = None
@@ -242,15 +273,38 @@ class Notifier:
 
             def userNotificationCenter_didReceiveNotificationResponse_withCompletionHandler_(self, center, resp, handler):
                 ident = str(resp.notification().request().identifier())
-                notifier.open_path(notifier.targets.get(ident, "/"))
+                notifier.respond(ident, str(resp.actionIdentifier()))
                 handler()
 
         self._center = UNUserNotificationCenter.currentNotificationCenter()
         self._delegate = _Delegate.alloc().init()
         self._center.setDelegate_(self._delegate)
+        self._register_actions()
         self._center.requestAuthorizationWithOptions_completionHandler_(
             UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge,
             lambda granted, err: log.info("notifications allowed: %s", bool(granted)))
+
+    def _register_actions(self) -> None:
+        from Foundation import NSSet
+        from UserNotifications import UNNotificationAction, UNNotificationCategory
+
+        # Approving does something real, so macOS asks for the Mac's password or Touch ID first
+        # (AuthenticationRequired); Open brings the app forward (Foreground).
+        approve = UNNotificationAction.actionWithIdentifier_title_options_(APPROVE_ACTION, "Approve", 1)
+        open_ = UNNotificationAction.actionWithIdentifier_title_options_(OPEN_ACTION, "Open", 4)
+        cat = UNNotificationCategory.categoryWithIdentifier_actions_intentIdentifiers_options_(
+            APPROVAL_CATEGORY, [approve, open_], [], 0)
+        self._center.setNotificationCategories_(NSSet.setWithObject_(cat))
+
+    def respond(self, ident: str, action: str) -> None:
+        """What a click on a notification, or one of its buttons, does."""
+        if action == APPROVE_ACTION and self.on_approve is not None:
+            try:
+                if self.on_approve(ident):
+                    return
+            except Exception:
+                log.exception("couldn't approve %s from a notification", ident)
+        self.open_path(self.targets.get(ident, "/"))
 
     def _main(self, fn) -> None:
         try:
@@ -268,7 +322,7 @@ class Notifier:
         except Exception:
             return False
 
-    def notify(self, ident: str, title: str, body: str, path: str = "/") -> None:
+    def notify(self, ident: str, title: str, body: str, path: str = "/", approvable: bool = False) -> None:
         self.targets[ident] = path
         if self._center is not None:
             from UserNotifications import (UNMutableNotificationContent, UNNotificationRequest,
@@ -278,6 +332,8 @@ class Notifier:
             content.setTitle_(title)
             content.setBody_(body[:240])
             content.setSound_(UNNotificationSound.defaultSound())
+            if approvable:
+                content.setCategoryIdentifier_(APPROVAL_CATEGORY)
             req = UNNotificationRequest.requestWithIdentifier_content_trigger_(ident, content, None)
             self._center.addNotificationRequest_withCompletionHandler_(req, None)
         elif sys.platform == "darwin":
@@ -352,7 +408,7 @@ def watch_requests(state, notifier: Notifier, stop: threading.Event) -> None:
             if rec["id"] not in seen:
                 seen.add(rec["id"])
                 title, body = describe_request(rec)
-                notifier.notify(rec["id"], title, body)
+                notifier.notify(rec["id"], title, body, approvable=approvable(rec))
                 log.info("notified: %s", title)
         if len(pending) != last:
             last = len(pending)
@@ -457,7 +513,7 @@ def main() -> int:
     )
     api.window = window
     app.state.updater.quit_app = window.destroy  # the installer replaces Gabe once it's closed
-    notifier = Notifier(lambda: window)
+    notifier = Notifier(lambda: window, on_approve=lambda aid: approve_from_notification(app.state.gabe, aid))
     stop = threading.Event()
     threading.Thread(target=watch_requests, args=(app.state.gabe, notifier, stop), daemon=True,
                      name="needs-you").start()
