@@ -160,7 +160,10 @@ what the resumed run never asks for again is expired. Standing approvals (`polic
 offered after three unchanged yeses to the same agent, action and people) turn an `ask` into a
 yes for those people only; `deny` still wins. In the packaged Mac app, a notification for a
 simple yes/no (meetings, invitations, tasks) has Approve and Open buttons; Approve asks for
-the Mac's password or Touch ID first, and emails and Slack answers only get Open.
+the Mac's password or Touch ID first, and emails and Slack answers only get Open. With Gabe's Slack
+app connected and the user token set, `gabe/slack_approvals.py` also DMs the user each new
+approval with Approve / Say no buttons (Socket Mode `interactive` payloads); only the token's
+owner can decide, and the message is closed when the approval is decided anywhere.
 
 **Follow-ups** (`gabe/followups.py`, `data/web/followups.json`). After the brief is written, the
 briefing writer lists its follow-ups (reply, task, prepare) as JSON; email sorting adds a reply

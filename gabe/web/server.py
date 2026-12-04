@@ -27,6 +27,7 @@ from gabe.followups import FollowUps, email_item, from_brief, write_draft
 from gabe.briefing import DAYS, BriefingSettings, build_briefer, company_tz, email_briefing, next_run, run_briefing
 from gabe.claude_code import find_claude, open_in_terminal
 from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService
+from gabe.slack_approvals import SlackApprovals
 from gabe.slack_chat import ChatBridge, ChatSettings, SlackChat, SlackChatService
 from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService, WatchSettings as _WatchSettings
 from gabe.integrations import IntegrationContext, load_integrations
@@ -135,10 +136,30 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         s = _WatchSettings.from_config(cfg)
         return bool(s and s.user_token)
 
-    slack_chat = SlackChatService(state.config, chat=make_chat, on_message=slack_message, listen=watching)
+    # Approve from Slack: each waiting approval goes to the user as a DM from Gabe's app.
+    slack_approvals = SlackApprovals(
+        state, web=lambda: slack_chat.web(),
+        owner=lambda: app.state.slack_watch.owner_id() if hasattr(app.state, "slack_watch") else "",
+        enabled=lambda: ChatSettings.from_config(state.config()).approvals,
+        path=lambda: state.config().data_dir / "slack" / "approvals.json")
+
+    slack_chat = SlackChatService(state.config, chat=make_chat, on_message=slack_message, listen=watching,
+                                  on_action=slack_approvals.handle)
     app.state.slack_chat = slack_chat
     if run_slack:
         run_service(slack_chat, "slack-chat")
+
+        def approvals_to_slack():
+            if resume_when is not None:
+                resume_when.wait()
+            while True:
+                try:
+                    slack_approvals.tick()
+                except Exception:
+                    log.exception("couldn't sync approvals with Slack")
+                time.sleep(3)
+
+        threading.Thread(target=approvals_to_slack, daemon=True, name="slack-approvals").start()
 
     def watch_approver(tool, args):
         """A task noted from Slack waits on the Approvals screen when the create_task rule says ask."""
@@ -1957,7 +1978,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         if sw.WatchSettings.from_config(state.config()) is None:
             bad("Slack isn't turned on.", 409)
         current = ChatSettings.from_config(state.config())
-        new = ChatSettings.from_dict({**current.to_dict(), **{k: payload[k] for k in ("enabled", "people", "channels", "share") if k in payload}})
+        new = ChatSettings.from_dict({**current.to_dict(), **{k: payload[k] for k in ("enabled", "people", "channels", "share", "approvals") if k in payload}})
         bad_ids = [p for p in new.people if not re.fullmatch(r"[UW][A-Z0-9]{6,}", p)]
         if bad_ids:
             bad(f"Not a Slack member ID: {', '.join(bad_ids)}. Find it under a person's profile → ⋯ → Copy member ID.")
@@ -1973,6 +1994,26 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
         save_bot_tokens(payload, "slack", (sc.BOT_TOKEN_ENV, sc.APP_TOKEN_ENV), slack_chat)
         return slack_info()
+
+    @app.post("/api/slack/connect")
+    def slack_connect(payload: dict = Body(...)):
+        """Gabe's Slack app in one paste: finds the bot (xoxb-), app (xapp-) and user (xoxp-)
+        tokens in whatever was pasted, in any order, and saves each where it belongs."""
+        from gabe import slack_chat as sc
+
+        text = str(payload.get("text") or "")
+        found = {kind: (re.findall(rf"\b{prefix}[A-Za-z0-9-]+", text) or [""])[-1]
+                 for kind, prefix in (("bot_token", "xoxb-"), ("app_token", "xapp-"), ("user_token", "xoxp-"))}
+        if not any(found.values()):
+            bad("No Slack tokens found. They start with xoxb-, xapp- or xoxp-.")
+        if sw.WatchSettings.from_config(state.config()) is None:
+            edit_slack(lambda st: st.update(sw.WatchSettings().to_dict()))
+        pair = {k: v for k, v in found.items() if k != "user_token" and v}
+        if pair:
+            save_bot_tokens(pair, "slack", (sc.BOT_TOKEN_ENV, sc.APP_TOKEN_ENV), slack_chat)
+        if found["user_token"]:
+            slack_token({"user_token": found["user_token"]})
+        return {**slack_info(), "saved": [k for k, v in found.items() if v]}
 
     @app.post("/api/slack/scan")
     def slack_scan():

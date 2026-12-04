@@ -87,6 +87,7 @@ class ChatSettings:
     people: list[str] = field(default_factory=list)
     channels: list[str] = field(default_factory=list)
     share: str = ""  # what Gabe may share in Slack replies, in the user's words
+    approvals: bool = True  # send the user each waiting approval as a Slack DM with buttons
 
     @classmethod
     def from_config(cls, cfg: Config) -> "ChatSettings":
@@ -96,10 +97,12 @@ class ChatSettings:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "ChatSettings":
         return cls(enabled=bool(raw.get("enabled", False)), people=_list(raw.get("people")),
-                   channels=_list(raw.get("channels")), share=str(raw.get("share") or "").strip())
+                   channels=_list(raw.get("channels")), share=str(raw.get("share") or "").strip(),
+                   approvals=bool(raw.get("approvals", True)))
 
     def to_dict(self) -> dict[str, Any]:
-        return {"enabled": self.enabled, "people": self.people, "channels": self.channels, "share": self.share}
+        return {"enabled": self.enabled, "people": self.people, "channels": self.channels, "share": self.share,
+                "approvals": self.approvals}
 
 
 def _expand(value: Any) -> str:
@@ -132,7 +135,7 @@ def manifest(name: str) -> dict[str, Any]:
         "settings": {
             "event_subscriptions": {"bot_events": ["message.channels", "message.groups", "message.im", "message.mpim"],
                                     "user_events": list(USER_EVENTS)},
-            "interactivity": {"is_enabled": False},
+            "interactivity": {"is_enabled": True},  # Approve / Say no buttons (gabe/slack_approvals.py)
             "socket_mode_enabled": True,
             "token_rotation_enabled": False,
         },
@@ -378,8 +381,10 @@ class SlackChatService(SocketService):
 
     def __init__(self, load_config: Callable[[], Config], *, chat: Callable[[SlackBot], Any] | None = None,
                  on_message: Callable[[dict[str, Any]], None] | None = None,
-                 listen: Callable[[Config], bool] | None = None) -> None:
+                 listen: Callable[[Config], bool] | None = None,
+                 on_action: Callable[[dict[str, Any]], Any] | None = None) -> None:
         super().__init__(load_config)
+        self.on_action = on_action  # button presses (gabe/slack_approvals.py)
         self.chat_factory = chat
         self.on_message = on_message
         self.listen = listen or (lambda cfg: False)
@@ -410,6 +415,9 @@ class SlackChatService(SocketService):
         if not auths or any(a.get("is_bot") for a in auths) or self._bot_sees(bot, event.get("channel", "")):
             return self._chat.handle(event)
         return "user_event"
+
+    def interactive(self, bot: SlackBot, payload: dict[str, Any]) -> Any:
+        return self.on_action(payload) if self.on_action is not None else None
 
     def _bot_sees(self, bot: SlackBot, channel: str) -> bool:
         """Whether the bot is in a conversation (Slack names one installation per event, which may

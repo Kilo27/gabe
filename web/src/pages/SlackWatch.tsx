@@ -31,6 +31,51 @@ function Status({ d }: { d: SlackWatch }) {
   );
 }
 
+const openUrl = (url: string) => (native() ? native()!.open_url(url) : window.open(url, "_blank", "noopener"));
+
+/** Slack's "Create an app" page with Gabe's manifest already filled in. */
+function newAppUrl(manifest: string) {
+  try { return `${NEW_APP_URL}&manifest_json=${encodeURIComponent(JSON.stringify(JSON.parse(manifest)))}`; }
+  catch { return NEW_APP_URL; }
+}
+
+/** Gabe's Slack app in three steps: create it from the manifest, install it, paste its tokens. */
+function Connect({ d }: { d: SlackWatch }) {
+  const [text, setText] = useState("");
+  const qc = useQueryClient();
+  const toast = useToast();
+  const connect = useMutation({
+    mutationFn: () => api.post<SlackWatch & { saved: string[] }>("/api/slack/connect", { text }),
+    onSuccess: (r) => { qc.setQueryData(["slack"], r); setText(""); toast(r.saved.length === 1 ? "Token saved" : `${r.saved.length} tokens saved`, "settings"); },
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const have: [string, boolean][] = [["Bot token", d.bot.bot_token_set], ["App token", d.bot.app_token_set], ["Your token", !!d.token_set]];
+  return (
+    <div className="stack">
+      <ol className="steps">
+        <li>
+          <div className="grow"><strong>Create Gabe's Slack app</strong><span className="faint">Pick your workspace, then Create.</span></div>
+          <button className="btn btn-sm" type="button" onClick={() => openUrl(newAppUrl(d.manifest))}><ExternalLink size={15} /> Open Slack</button>
+        </li>
+        <li><div className="grow"><strong>Install it to your workspace</strong><span className="faint">Install App, then Allow.</span></div></li>
+        <li>
+          <div className="grow stack gap-8">
+            <div><strong>Paste its tokens</strong><span className="faint">Bot and user tokens: OAuth &amp; Permissions. App token: Basic Information › App-Level Tokens, with connections:write.</span></div>
+            <form className="stack gap-8" onSubmit={(e) => { e.preventDefault(); if (text.trim()) connect.mutate(); }}>
+              <textarea className="textarea mono" rows={3} spellCheck={false} autoComplete="off" value={text} onChange={(e) => setText(e.target.value)}
+                placeholder={"xoxb-…\nxapp-…\nxoxp-…"} aria-label="Slack tokens" />
+              <div><button className="btn btn-primary" disabled={!text.trim() || connect.isPending}>{connect.isPending && <Loader2 size={15} className="spin" />} Connect</button></div>
+            </form>
+          </div>
+        </li>
+      </ol>
+      <div className="row gap-8">
+        {have.map(([label, ok]) => <Chip key={label} hue={ok ? "tasks" : "neutral"} dot>{label}{ok ? "" : " missing"}</Chip>)}
+      </div>
+    </div>
+  );
+}
+
 function Token({ d }: { d: SlackWatch }) {
   const [value, setValue] = useState("");
   const toast = useToast();
@@ -39,12 +84,10 @@ function Token({ d }: { d: SlackWatch }) {
     try { await navigator.clipboard.writeText(d.manifest); toast("Manifest copied", "settings"); }
     catch { toast("Couldn't copy", "danger"); }
   };
-  const openNew = () => (native() ? native()!.open_url(NEW_APP_URL) : window.open(NEW_APP_URL, "_blank", "noopener"));
   return (
     <>
       <div className="row">
         <button className="btn btn-sm" type="button" onClick={copy}><Copy size={15} /> Copy app manifest</button>
-        <button className="btn btn-sm" type="button" onClick={openNew}><ExternalLink size={15} /> Create Slack app</button>
       </div>
       <form className="stack" onSubmit={(e) => {
         e.preventDefault();
@@ -138,13 +181,9 @@ function BotStatus({ d }: { d: SlackWatch }) {
   return <Chip hue="neutral">Connecting</Chip>;
 }
 
-function Chat({ d }: { d: SlackWatch }) {
-  const [form, setForm] = useState({ enabled: d.chat.enabled, people: d.chat.people.join(", "), channels: d.chat.channels.join(", ") });
+function BotTokens({ d }: { d: SlackWatch }) {
   const [bot, setBot] = useState("");
   const [app, setApp] = useState("");
-  const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
-  const split = (v: string) => v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
-  const save = useSlack((body: unknown) => api.put<SlackWatch>("/api/slack/chat", body), "Saved");
   const tokens = useSlack((body: Record<string, string>) => api.put<SlackWatch>("/api/slack/bot-tokens", body), "Tokens saved");
   const tokenRow = (label: string, isSet: boolean, value: string, setValue: (v: string) => void, key: string, prefix: string) => (
     <Field label={label}>
@@ -157,7 +196,6 @@ function Chat({ d }: { d: SlackWatch }) {
   );
   return (
     <>
-      <BotStatus d={d} />
       <form className="stack" onSubmit={(e) => {
         e.preventDefault();
         const body: Record<string, string> = {};
@@ -171,6 +209,17 @@ function Chat({ d }: { d: SlackWatch }) {
         </div>
         {(bot.trim() || app.trim()) && <div><button className="btn btn-primary" disabled={tokens.isPending}>Save tokens</button></div>}
       </form>
+    </>
+  );
+}
+
+function Chat({ d }: { d: SlackWatch }) {
+  const [form, setForm] = useState({ enabled: d.chat.enabled, people: d.chat.people.join(", "), channels: d.chat.channels.join(", "), approvals: d.chat.approvals });
+  const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
+  const split = (v: string) => v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+  const save = useSlack((body: unknown) => api.put<SlackWatch>("/api/slack/chat", body), "Saved");
+  return (
+    <>
       <div className="form-grid">
         <Field label="Talk to Gabe">
           <Segmented label="Talk to Gabe" value={form.enabled ? "on" : "off"} onChange={(v) => set({ enabled: v === "on" })}
@@ -183,10 +232,14 @@ function Chat({ d }: { d: SlackWatch }) {
         <Field label="Channels">
           <input className="input" value={form.channels} onChange={(e) => set({ channels: e.target.value })} placeholder="Any Gabe is in" />
         </Field>
+        <Field label="Approvals in Slack">
+          <Segmented label="Approvals in Slack" value={form.approvals ? "on" : "off"} onChange={(v) => set({ approvals: v === "on" })}
+            options={[{ value: "on", label: "Send to me" }, { value: "off", label: "Off" }]} />
+        </Field>
       </div>
       <div className="row">
         <button className="btn btn-primary" disabled={save.isPending}
-          onClick={() => save.mutate({ enabled: form.enabled, people: split(form.people), channels: split(form.channels) })}>
+          onClick={() => save.mutate({ enabled: form.enabled, people: split(form.people), channels: split(form.channels), approvals: form.approvals })}>
           {save.isPending && <Loader2 size={15} className="spin" />} Save
         </button>
       </div>
@@ -196,31 +249,25 @@ function Chat({ d }: { d: SlackWatch }) {
 
 export default function SlackWatchPage() {
   const { data: d, isLoading } = useQuery({ queryKey: ["slack"], queryFn: () => api.get<SlackWatch>("/api/slack"), refetchInterval: 20000 });
-  const enable = useSlack(() => api.post<SlackWatch>("/api/slack/enable"));
   if (isLoading || !d) return <div className="panel"><SkeletonList rows={4} /></div>;
-  if (!d.enabled) {
-    return (
-      <section className="panel" data-area="settings">
-        <div className="panel-head"><span className="swatch" /><h2>Slack</h2></div>
-        <div className="panel-pad stack">
-          <div><button className="btn btn-primary" onClick={() => enable.mutate(undefined)} disabled={enable.isPending}>Turn on</button></div>
-        </div>
-      </section>
-    );
-  }
+  const ready = d.enabled && d.token_set && d.bot.bot_token_set && d.bot.app_token_set;
   return (
     <>
       <section className="panel" data-area="settings">
-        <div className="panel-head"><span className="swatch" /><h2>Your Slack</h2></div>
+        <div className="panel-head"><span className="swatch" /><h2>Gabe in Slack</h2></div>
         <div className="panel-pad stack">
-          <Status d={d} />
-          <Token d={d} />
+          {ready ? <><BotStatus d={d} /><Status d={d} /></> : <Connect d={d} />}
+          {d.enabled && <Chat d={d} />}
+          <details className="more">
+            <summary>Tokens</summary>
+            <div className="stack">
+              <Token d={d} />
+              <BotTokens d={d} />
+            </div>
+          </details>
         </div>
       </section>
-      <section className="panel" data-area="settings">
-        <div className="panel-head"><span className="swatch" /><h2>Gabe in Slack</h2></div>
-        <div className="panel-pad stack"><Chat d={d} /></div>
-      </section>
+      {!d.enabled ? null : <>
       <section className="panel" data-area="settings">
         <div className="panel-head"><span className="swatch" /><h2>What Gabe can share</h2></div>
         <div className="panel-pad stack"><Share d={d} /></div>
@@ -247,6 +294,7 @@ export default function SlackWatchPage() {
           </div>
         </section>
       )}
+      </>}
     </>
   );
 }

@@ -186,6 +186,10 @@ class SocketService:
         """Handle one event, on a worker thread."""
         raise NotImplementedError
 
+    def interactive(self, bot: SlackBot, payload: dict[str, Any]) -> Any:
+        """Handle a button press or other interaction, on a worker thread."""
+        return None
+
     # -- the connection --------------------------------------------------------------
 
     def status(self) -> dict[str, Any]:
@@ -246,6 +250,8 @@ class SocketService:
                     except Exception:
                         log.exception("%s: event listener failed", self.NAME)
                     pool.submit(self._safe_dispatch, bot, payload, event)
+                elif req.type == "interactive":
+                    pool.submit(self._safe_interactive, bot, req.payload or {})
 
             client.socket_mode_request_listeners.append(on_request)
             client.connect()
@@ -266,6 +272,12 @@ class SocketService:
             log.debug("%s: slack event %s -> %s", self.NAME, event.get("ts"), outcome)
         except Exception:
             log.exception("%s failed on an event", self.NAME)
+
+    def _safe_interactive(self, bot: SlackBot, payload: dict[str, Any]) -> None:
+        try:
+            self.interactive(bot, payload)
+        except Exception:
+            log.exception("%s failed on an interaction", self.NAME)
 
     def _stop(self) -> None:
         if self._client is not None:
