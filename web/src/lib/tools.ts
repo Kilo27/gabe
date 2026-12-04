@@ -75,10 +75,10 @@ export const TOOLS: Record<string, ToolInfo> = {
   update_event: { label: "Change a meeting", area: "today", past: (i) => `Changed ${i?.title ? q(i.title) : "a meeting"}`, ask: "change a meeting" },
   cancel_event: { label: "Cancel a meeting", area: "today", past: () => "Cancelled a meeting", ask: "cancel a meeting" },
   respond_to_invite: { label: "Answer an invitation", area: "today", past: (i) => (i?.response === "declined" ? "Declined an invitation" : i?.response === "tentative" ? "Said maybe to an invitation" : "Accepted an invitation"), ask: "answer a meeting invitation" },
-  schedule_job: { label: "Set up a recurring job", area: "tasks", past: (i) => `Set up ${q(i?.name)} to repeat`, ask: "set up a recurring job" },
-  list_schedules: { label: "Check recurring jobs", area: "tasks", past: () => "Checked recurring jobs", ask: "check recurring jobs" },
-  update_schedule: { label: "Change a recurring job", area: "tasks", past: (i) => (i?.paused === true ? "Paused a recurring job" : i?.paused === false ? "Resumed a recurring job" : "Changed a recurring job"), ask: "change a recurring job" },
-  cancel_schedule: { label: "Stop a recurring job", area: "tasks", past: () => "Stopped a recurring job", ask: "stop a recurring job" },
+  schedule_job: { label: "Set up a recurring job", area: "agents", past: (i) => `Set up ${q(i?.name)} to repeat`, ask: "set up a recurring job" },
+  list_schedules: { label: "Check recurring jobs", area: "agents", past: () => "Checked recurring jobs", ask: "check recurring jobs" },
+  update_schedule: { label: "Change a recurring job", area: "agents", past: (i) => (i?.paused === true ? "Paused a recurring job" : i?.paused === false ? "Resumed a recurring job" : "Changed a recurring job"), ask: "change a recurring job" },
+  cancel_schedule: { label: "Stop a recurring job", area: "agents", past: () => "Stopped a recurring job", ask: "stop a recurring job" },
   delegate: { label: "Hand work to a team member", area: "ask", past: (i) => `Handed work to ${humanize(String(i?.specialist ?? "a team member"))}`, ask: "hand work to a team member" },
   add_team_member: { label: "Add a team member", area: "ask", past: (i) => `Added ${i?.name ?? "a new bot"} to the team`, ask: "add a new team member" },
   change_gabe: { label: "Change Gabe's setup", area: "settings", past: () => "Changed Gabe's setup", ask: "change its own setup" },
@@ -158,16 +158,17 @@ export const ASK_ROWS: { label: string; area: Area; tools: string[] }[] = [
   { label: "Messages someone in Slack", area: "inbox", tools: ["send_slack_message", "reply_on_slack"] },
   { label: "Deletes anything", area: "notes", tools: ["forget", "delete_faq", "delete_playbook", "cancel_schedule"] },
   { label: "Adds a new agent", area: "agents", tools: ["add_team_member"] },
-  { label: "Sets up or changes a recurring job", area: "tasks", tools: ["schedule_job", "update_schedule"] },
+  { label: "Sets up or changes a recurring job", area: "agents", tools: ["schedule_job", "update_schedule"] },
   { label: "Changes Gabe's setup", area: "settings", tools: ["change_gabe", "edit_settings", "edit_playbook", "open_claude_code", "upload_faq", "add_faq_entry"] },
 ];
 
-/** What an agent can work on, in five kinds of work. */
+/** What an agent can work on, by kind of work. */
 export const WORK: { label: string; area: Area; tools: string[] }[] = [
   { label: "Email", area: "inbox", tools: ["search_email", "read_email", "open_email_link", "draft_email", "send_email", "mark_email_read"] },
   { label: "Calendar", area: "today", tools: ["list_events", "find_free_time", "block_time", "create_event", "update_event", "cancel_event", "respond_to_invite"] },
   { label: "Notes", area: "notes", tools: ["remember", "recall", "forget", "edit_note"] },
-  { label: "Tasks", area: "tasks", tools: ["create_task", "list_tasks", "update_task", "schedule_job", "list_schedules", "update_schedule", "cancel_schedule"] },
+  { label: "Tasks", area: "tasks", tools: ["create_task", "list_tasks", "update_task"] },
+  { label: "Schedules", area: "agents", tools: ["schedule_job", "list_schedules", "update_schedule", "cancel_schedule"] },
   { label: "Slack", area: "ask", tools: ["slack_messages", "read_slack_thread", "send_slack_message", "reply_on_slack"] },
 ];
 
