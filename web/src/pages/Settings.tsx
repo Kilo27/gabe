@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Plug, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useParams } from "react-router-dom";
 import { GoogleButton } from "../components/GoogleButton";
 import { ThemeSwitch } from "../components/Shell";
-import { api, native, type Decision, type Faq, type Job, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
+import { api, native, type Decision, type Faq, type Job, type McpServer, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { ASK_ROWS, DECISION_WORDS, RISK, common, humanize, tool } from "../lib/tools";
 import SlackWatchPage from "./SlackWatch";
@@ -346,20 +346,51 @@ function Calendar({ s }: { s: Settings }) {
 
 function Connections({ s }: { s: Settings }) {
   const servers = s.integrations.find((i) => i.name === "mcp")?.servers ?? [];
+  const rows: McpServer[] = servers.some((m) => m.name === "granola") ? servers
+    : [...servers, { name: "granola", state: "sign_in", error: null, tools: 0, transport: "http", oauth: true }];
   return (
     <Section title="Other services">
-      {servers.length === 0 ? <p className="muted">None.</p> : (
-        <ul className="mailboxes">
-          {servers.map((m) => (
-            <li key={m.name} data-area={m.state === "connected" ? "inbox" : "danger"}>
-              {m.state === "connected" ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
-              <span className="grow">{humanize(m.name)}</span>
-              <span className="faint">{m.state === "connected" ? `${m.tools} ${m.tools === 1 ? "action" : "actions"}` : m.error}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="mailboxes">
+        {rows.map((m) => <ServerRow key={m.name} m={m} />)}
+      </ul>
     </Section>
+  );
+}
+
+function ServerRow({ m }: { m: McpServer }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const jobName = `mcp-${m.name}`;
+  const job = useQuery({
+    queryKey: ["job", jobName],
+    queryFn: () => api.get<Job>(`/api/jobs/${jobName}`),
+    enabled: !!m.oauth,
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 2000 : false),
+  });
+  useEffect(() => {
+    if (job.data?.status === "done") qc.invalidateQueries({ queryKey: ["settings"] });
+  }, [job.data?.status, qc]);
+  const signIn = useMutation({
+    mutationFn: () => api.post<Job>(`/api/settings/mcp/${m.name}/sign-in`),
+    onSuccess: (j) => qc.setQueryData(["job", jobName], j),
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const signOut = useMutation({
+    mutationFn: () => api.post(`/api/settings/mcp/${m.name}/sign-out`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["settings"] }); toast(`${humanize(m.name)} disconnected`, "inbox"); },
+  });
+  const ok = m.state === "connected";
+  const running = job.data?.status === "running";
+  return (
+    <li data-area={ok ? "inbox" : m.state === "sign_in" ? undefined : "danger"}>
+      {ok ? <CheckCircle2 size={17} /> : m.state === "sign_in" ? <Plug size={17} /> : <AlertTriangle size={17} />}
+      <span className="grow">{humanize(m.name)}</span>
+      {running ? <span className="faint row gap-8"><Loader2 size={14} className="spin" /> Finish in your browser</span>
+        : job.data?.status === "error" && !ok ? <span className="faint">{job.data.error}</span>
+        : <span className="faint">{ok ? `${m.tools} ${m.tools === 1 ? "action" : "actions"}` : m.state === "sign_in" ? "" : m.error}</span>}
+      {m.oauth && !ok && !running && <button className="btn btn-sm" onClick={() => signIn.mutate()}>Connect</button>}
+      {m.oauth && ok && <button className="btn btn-ghost btn-sm" onClick={() => confirm(`Disconnect ${humanize(m.name)}?`) && signOut.mutate()}>Disconnect</button>}
+    </li>
   );
 }
 

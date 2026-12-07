@@ -1019,7 +1019,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 entry["settings"] = {}
                 entry["servers"] = [
                     {"name": name, **live.get(name, {"state": "error", "error": "not connected", "tools": 0,
-                                                     "transport": "http" if (s or {}).get("url") else "stdio"})}
+                                                     "transport": "http" if (s or {}).get("url") else "stdio"}),
+                     "oauth": (s or {}).get("auth") == "oauth"}
                     for name, s in sorted((spec.settings.get("servers") or {}).items())
                 ]
             integrations.append(entry)
@@ -1572,6 +1573,86 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         token.unlink(missing_ok=True)
         address = _calendar_address.pop("value", "")
         person_audit("edit_settings", {"section": "calendar", "action": "disconnect", "address": address})
+        return {"ok": True}
+
+    # -- MCP servers that sign in with OAuth (Granola) -----------------------------
+
+    # Reading meetings runs freely; edits to notes ask (Granola marks which is which).
+    GRANOLA = {"url": "https://mcp.granola.ai/mcp", "auth": "oauth", "trust_annotations": True,
+               "exclude": ["sign_out", "give_feedback"]}
+
+    def mcp_server_spec(name: str) -> dict[str, Any] | None:
+        spec = next((i for i in state.config().integrations if i.name == "mcp"), None)
+        return ((spec.settings.get("servers") or {}).get(name) or None) if spec else None
+
+    def add_mcp_server(name: str, server: dict[str, Any]) -> None:
+        def fn(raw):
+            items = raw.setdefault("integrations", [])
+            for i, it in enumerate(items):
+                if it == "mcp":
+                    items[i] = it = {"name": "mcp"}
+                if isinstance(it, dict) and it.get("name") == "mcp":
+                    break
+            else:
+                it = {"name": "mcp"}
+                items.append(it)
+            settings = it.get("settings") or {}
+            it["settings"] = settings
+            servers = settings.get("servers") or {}
+            settings["servers"] = servers
+            servers.setdefault(name, dict(server))
+        state.edit_config(fn)
+
+    def mcp_store(name: str) -> Path:
+        from gabe.integrations import mcp as mcp_integration
+        from gabe.integrations.mcp_oauth import store_path
+
+        cfg = state.config()
+        return store_path(mcp_integration.oauth_dir(IntegrationContext("mcp", {}, cfg.data_dir, cfg)), name)
+
+    def refresh_mcp(name: str) -> None:
+        from gabe.integrations import mcp as mcp_integration
+
+        try:
+            mcp_integration.manager().reconnect(name)
+        except RuntimeError:
+            pass
+        registry()  # registers the server's tools and updates its status
+
+    @app.post("/api/settings/mcp/{name}/sign-in")
+    def mcp_sign_in(name: str):
+        """Sign in to an `auth: oauth` MCP server in the browser. Granola is added first if needed."""
+        if name == "granola" and mcp_server_spec(name) is None:
+            add_mcp_server(name, GRANOLA)
+            person_audit("edit_settings", {"section": "connections", "action": "add", "server": name})
+        spec = mcp_server_spec(name)
+        if not spec or spec.get("auth") != "oauth" or not spec.get("url"):
+            bad("That service doesn't sign in this way.")
+        from gabe.integrations.mcp import expand
+        from gabe.integrations.mcp_oauth import sign_in
+
+        url, path = expand(spec["url"]), mcp_store(name)
+
+        def go():
+            import asyncio
+
+            tools = asyncio.run(sign_in(url, path))
+            refresh_mcp(name)
+            person_audit("edit_settings", {"section": "connections", "action": "connect", "server": name})
+            return {"tools": len(tools)}
+
+        return state.start_job(f"mcp-{name}", go, label=f"{name.capitalize()} connection")
+
+    @app.post("/api/settings/mcp/{name}/sign-out")
+    def mcp_sign_out(name: str):
+        spec = mcp_server_spec(name)
+        if not spec or spec.get("auth") != "oauth":
+            bad("That service doesn't sign in this way.")
+        from gabe.integrations.mcp_oauth import sign_out
+
+        sign_out(mcp_store(name))
+        refresh_mcp(name)
+        person_audit("edit_settings", {"section": "connections", "action": "disconnect", "server": name})
         return {"ok": True}
 
     def playbook_path(name: str) -> Path:

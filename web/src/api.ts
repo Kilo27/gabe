@@ -134,7 +134,7 @@ export type AuditRow = { ts: string; agent: string; tool: string; input: any; ou
 export type Email = { account?: string; id: string; from: string; to: string; subject: string; date: string; unread: boolean; snippet: string };
 export type Triage = { category: "reply" | "fyi" | "ignore"; owner: string; reason: string };
 
-export type McpServer = { name: string; state: "connected" | "error"; error: string | null; tools: number; transport: "stdio" | "http" };
+export type McpServer = { name: string; state: "connected" | "sign_in" | "error"; error: string | null; tools: number; transport: "stdio" | "http"; oauth?: boolean };
 
 export type PolicyRow = { name: string; risk: string; integration: string; description: string; decision: Decision; source: string };
 export type Decision = "allow" | "ask" | "deny";

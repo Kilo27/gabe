@@ -69,6 +69,11 @@ integrations:
   #       linear:
   #         url: https://mcp.linear.app/mcp
   #         headers: {Authorization: "Bearer ${LINEAR_TOKEN}"}
+  #       granola:                 # Settings → Connections → Granola signs in
+  #         url: https://mcp.granola.ai/mcp
+  #         auth: oauth
+  #         trust_annotations: true
+  #         exclude: [sign_out, give_feedback]
 
 policy:
   defaults:
