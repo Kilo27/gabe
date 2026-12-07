@@ -9,6 +9,10 @@
                      env: {NOTION_TOKEN: "${NOTION_TOKEN}"}}
             linear: {url: https://mcp.linear.app/mcp,
                      headers: {Authorization: "Bearer ${LINEAR_TOKEN}"}}
+            granola: {url: https://mcp.granola.ai/mcp, auth: oauth}   # sign in from Settings
+
+`auth: oauth` servers are signed in to once in the browser (see mcp_oauth.py); until then
+they show as needing sign-in.
 
 Tools are named `<server>__<tool>` and belong to the integration `<server>`, so the
 usual policy rules apply (`policy.integrations: {notion: ask}`). They are `external`
@@ -50,7 +54,8 @@ HEARTBEAT = 30.0     # seconds between pings that notice a server has gone away
 RETRY_AFTER = 60.0  # seconds before a failed server is tried again with the same config
 _NAME_OK = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _ENV_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-_CONNECTION_KEYS = ("command", "args", "env", "cwd", "url", "headers")
+_CONNECTION_KEYS = ("command", "args", "env", "cwd", "url", "headers", "auth")
+OAUTH_STORE = "oauth_store"  # added by setup for `auth: oauth` servers, not from config
 
 
 # -- config helpers ----------------------------------------------------------------
@@ -255,6 +260,11 @@ class Manager:
             if srv.log_path:
                 srv.log_path.parent.mkdir(parents=True, exist_ok=True)
                 errlog = open(srv.log_path, "a")
+            if srv.conn.get("auth") == "oauth":
+                from gabe.integrations.mcp_oauth import NeedsSignIn, signed_in
+
+                if not signed_in(srv.conn[OAUTH_STORE]):
+                    raise NeedsSignIn()
             async with _transport(srv.conn, errlog) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -339,8 +349,11 @@ class Manager:
     def status(self) -> dict[str, dict[str, Any]]:
         out = {}
         for name, srv in sorted(self.servers.items()):
+            from gabe.integrations.mcp_oauth import NEEDS_SIGN_IN
+
             out[name] = {
-                "state": "connected" if srv.alive else "error",
+                "state": "connected" if srv.alive else
+                         "sign_in" if srv.error == NEEDS_SIGN_IN else "error",
                 "error": None if srv.alive else (srv.error or "not connected")[:300],
                 "tools": srv.registered if srv.alive else 0,
                 "transport": srv.transport,
@@ -377,6 +390,8 @@ def _describe(e: BaseException) -> str:
     """Readable message, unwrapping anyio/asyncio exception groups."""
     while isinstance(e, BaseExceptionGroup) and e.exceptions:
         e = e.exceptions[0]
+    if type(e).__name__ == "NeedsSignIn":
+        return str(e)
     if isinstance(e, FileNotFoundError) and e.filename:
         return f"Command not found: {e.filename}"
     msg = str(e).strip()
@@ -389,7 +404,14 @@ def _transport(conn: dict[str, Any], errlog):
         from mcp.shared._httpx_utils import create_mcp_http_client
 
         headers = {str(k): str(v) for k, v in (conn.get("headers") or {}).items()}
-        return _http(streamable_http_client, create_mcp_http_client(headers=headers), conn["url"])
+        auth = None
+        if conn.get("auth") == "oauth":
+            from gabe.integrations.mcp_oauth import provider
+
+            auth = provider(conn["url"], conn[OAUTH_STORE])
+        elif conn.get("auth"):
+            raise ValueError(f"unknown auth {conn['auth']!r} (only `oauth`)")
+        return _http(streamable_http_client, create_mcp_http_client(headers=headers, auth=auth), conn["url"])
     if not conn.get("command"):
         raise ValueError("needs a `command` (stdio) or a `url` (HTTP)")
     from mcp import StdioServerParameters, stdio_client
@@ -446,7 +468,7 @@ def setup(registry: ToolRegistry, ctx) -> None:
         return
 
     mgr = manager()
-    mgr.sync({n: connection_of(s) for n, s in servers.items()}, ctx.data_dir / ctx.name / "logs",
+    mgr.sync({n: connection(ctx, n, s) for n, s in servers.items()}, ctx.data_dir / ctx.name / "logs",
              connect_timeout)
 
     for server, spec in sorted(servers.items()):
@@ -481,6 +503,20 @@ def setup(registry: ToolRegistry, ctx) -> None:
             ))
             count += 1
         srv.registered = count
+
+
+def oauth_dir(ctx) -> Path:
+    return ctx.data_dir / ctx.name / "oauth"
+
+
+def connection(ctx, name: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """connection_of(spec), plus where an `auth: oauth` server's tokens are kept."""
+    conn = connection_of(spec)
+    if conn.get("auth") == "oauth":
+        from gabe.integrations.mcp_oauth import store_path
+
+        conn[OAUTH_STORE] = str(store_path(oauth_dir(ctx), name))
+    return conn
 
 
 def _handler(mgr: Manager, server: str, tool: str, timeout: float):
