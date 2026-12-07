@@ -69,7 +69,8 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/id.p12"
-          ID="$(security find-identity -p codesigning "$KC" | awk -F'"' 'NR==1 {print $2}')"
+          # The first listed identity ("  1) <sha1> "Name" …"); the output starts with a "Policy:" line.
+          ID="$(security find-identity -p codesigning "$KC" | awk -F'"' '/^ *[0-9]+\)/ {print $2; exit}')"
           [ -n "$ID" ] || { echo "No signing identity in MACOS_CERT_P12"; exit 1; }
           echo "SIGN_ID=$ID" >> "$GITHUB_ENV"
 
