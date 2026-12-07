@@ -77,8 +77,8 @@ def friendly_error(e: BaseException) -> str:
         return text + (f"\n\nWhat it had so far:\n{e.partial}" if e.partial else "")
     if name == "AuthenticationError" or "api_key" in text.lower() or "auth" in name.lower():
         return (
-            "Gabe couldn't sign in to its AI model. The API key is missing or wrong. "
-            "Whoever set Gabe up needs to check the key (ANTHROPIC_API_KEY)."
+            "Gabe couldn't sign in to its AI model. The API key is missing or wrong: "
+            "check it in Settings → Advanced."
         )
     if name in ("APIConnectionError", "ConnectError", "ConnectTimeout"):
         return "Gabe couldn't reach its AI model. Check the internet connection, then try again."

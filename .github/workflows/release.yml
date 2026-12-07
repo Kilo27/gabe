@@ -1,0 +1,116 @@
+# Builds Gabe for Mac and Windows and publishes both, with a build.json that installed copies read
+# (gabe/updater.py): the commit, the version and the sha256 of each file.
+#
+#   push to main    → the rolling "beta" prerelease (copies set to Beta in Settings)
+#   v1.2.3 tag      → release v1.2.3, marked Latest (everyone; the download page links to it)
+#   v1.2.3-rc.1 tag → a prerelease, for trying a release before it goes to everyone
+#
+# How to cut a release, and the secrets it needs: docs/RELEASING.md.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  mac:
+    uses: ./.github/workflows/macos.yml
+    secrets: inherit
+    permissions:
+      contents: read
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+    secrets: inherit
+    permissions:
+      contents: read
+
+  publish:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags, for the version
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Gabe-mac
+          path: dist/Gabe-mac
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: GabeSetup
+          path: dist/GabeSetup
+
+      - name: Files and build.json
+        run: |
+          python3 packaging/version.py >> "$GITHUB_ENV"
+          eval "$(python3 packaging/version.py)"
+          mkdir out
+          cp dist/Gabe-mac/Gabe.dmg dist/Gabe-mac/Gabe-mac.zip dist/GabeSetup/GabeSetup.exe out/
+          export GABE_VERSION GABE_CHANNEL
+          python3 - <<'EOF' > out/build.json
+          import hashlib, json, os, subprocess
+          log = lambda f: subprocess.run(["git", "log", "-1", f"--format={f}"], capture_output=True, text=True).stdout.strip()
+          ref = os.environ["GITHUB_REF"]
+          files = {}
+          for name in ("Gabe-mac.zip", "Gabe.dmg", "GabeSetup.exe"):
+              with open(f"out/{name}", "rb") as f:
+                  files[name] = hashlib.sha256(f.read()).hexdigest()
+          print(json.dumps({
+              "sha": os.environ["GITHUB_SHA"], "version": os.environ["GABE_VERSION"],
+              "channel": os.environ["GABE_CHANNEL"],
+              "tag": ref.removeprefix("refs/tags/") if ref.startswith("refs/tags/") else "beta",
+              "message": log("%s"), "date": log("%cI"), "files": files,
+          }, indent=2))
+          EOF
+          cat out/build.json
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          NOTES="Mac (Apple silicon): [Gabe.dmg]($URL/Gabe.dmg) · Windows: [GabeSetup.exe]($URL/GabeSetup.exe)"
+          # A draft until every file is there: installed copies and the download page never see half a release.
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --draft --verify-tag --title "Gabe $GABE_VERSION" --notes "$NOTES" --generate-notes
+          gh release upload "$TAG" out/Gabe.dmg out/Gabe-mac.zip out/GabeSetup.exe --clobber
+          gh release upload "$TAG" out/build.json --clobber
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --draft=false --prerelease ;;
+            *)   gh release edit "$TAG" --draft=false --latest ;;
+          esac
+
+      - name: Publish beta
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release view beta >/dev/null 2>&1 || gh release create beta --prerelease --target "$GITHUB_SHA" \
+            --title "Gabe beta" --notes "Every change to main, for copies set to Beta (Settings → Advanced)."
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/beta" -f sha="$GITHUB_SHA" -F force=true >/dev/null || true
+          gh release edit beta --title "Gabe $GABE_VERSION (beta)"
+          gh release upload beta out/Gabe.dmg out/Gabe-mac.zip out/GabeSetup.exe --clobber
+          gh release upload beta out/build.json --clobber   # last: tells installed copies the files are ready
+
+      # Macs installed before channels existed update from mac-latest. This moves them onto a build
+      # that follows the stable channel. Delete this step, and the mac-latest release, once every
+      # copy shows a version number in Settings → Advanced.
+      - name: Move older Macs over
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release view mac-latest >/dev/null 2>&1 || exit 0
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/mac-latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null || true
+          gh release upload mac-latest out/Gabe-mac.zip out/Gabe.dmg --clobber
+          gh release upload mac-latest out/build.json --clobber

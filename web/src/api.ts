@@ -15,6 +15,7 @@ const TOKEN = (() => {
 type NativeApi = {
   save_text(filename: string, content: string): Promise<boolean>;
   open_url(url: string): Promise<void>;
+  open_logs(): Promise<void>;
 };
 /** Native features in the desktop app; undefined in a browser. */
 export const native = (): NativeApi | undefined => (window as any).pywebview?.api;
@@ -214,7 +215,11 @@ export type Updates = {
   state: "idle" | "current" | "available" | "installing" | "restart" | "error" | "unsupported";
   checked: string | null; error: string | null;
   kind: "mac_app" | "windows_app" | "source" | "package"; supported: boolean;
-  installed: { commit: string | null; built: string | null };
-  latest?: Commit; behind?: number | null; commits?: Commit[];
-  repo: string; branch: string; auto: boolean; token: "keychain" | "env" | "gh" | null;
+  installed: { commit: string | null; built: string | null; version: string };
+  latest?: Commit & { version?: string | null }; behind?: number | null; commits?: Commit[];
+  repo: string; branch: string; channel: "stable" | "beta"; auto: boolean; token: "keychain" | "env" | "gh" | null;
 };
+
+export type Setup = { checking: boolean; needs_key: boolean };
+
+export type LoginItem = { supported: boolean; enabled: boolean };

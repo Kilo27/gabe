@@ -2,6 +2,8 @@ import io
 import json
 import zipfile
 
+from pathlib import Path
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -31,17 +33,21 @@ def github(routes, seen=None):
     return httpx.MockTransport(handler)
 
 
-API = "https://api.github.com/repos/o/r"
+ZIP_SHA = "f" * 64  # replaced with the real sha256 where a download is installed
+BUILD = {"sha": NEW, "version": "0.3.0", "tag": "v0.3.0", "message": "Add the thing", "date": "2026-11-26T10:00:00Z",
+         "files": {"Gabe-mac.zip": ZIP_SHA, "Gabe.dmg": "e" * 64, "GabeSetup.exe": "d" * 64}}
 ROUTES = {
     "/repos/o/r/commits/main": commit(NEW, "Add the thing"),
-    "/repos/o/r/releases/tags/mac-latest": {"assets": [
-        {"name": "Gabe.dmg", "url": f"{API}/releases/assets/7"},
-        {"name": "Gabe-mac.zip", "url": f"{API}/releases/assets/2"},
-        {"name": "build.json", "url": f"{API}/releases/assets/1"}]},
-    "/repos/o/r/releases/assets/1": {"sha": NEW, "message": "Add the thing", "date": "2026-11-26T10:00:00Z"},
+    "/o/r/releases/latest/download/build.json": BUILD,
     f"/repos/o/r/compare/{OLD}...{NEW}": {"ahead_by": 2, "behind_by": 0,
                                          "commits": [commit("c" * 40, "First"), commit(NEW, "Add the thing")]},
 }
+
+
+def sha256(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
 
 
 @pytest.fixture
@@ -50,9 +56,9 @@ def make(tmp_path, monkeypatch):
     monkeypatch.setattr("gabe.desktop.get_secret", lambda name: None)  # not this computer's keychain
     notes = []
 
-    def _make(kind="mac_app", routes=ROUTES, installed=OLD, auto=True, seen=None):
+    def _make(kind="mac_app", routes=ROUTES, installed=OLD, auto=True, seen=None, channel="stable"):
         monkeypatch.setattr(upd, "installed_commit", lambda: installed)
-        u = Updater(tmp_path / "updates", lambda: UpdateSettings(repo="o/r", auto=auto),
+        u = Updater(tmp_path / "updates", lambda: UpdateSettings(repo="o/r", auto=auto, channel=channel),
                     notify=lambda *a: notes.append(a), kind=kind, transport=github(routes, seen))
         u.notes = notes
         return u
@@ -64,17 +70,41 @@ def test_check_finds_new_commits(make):
     st = make(seen=seen).check()
     assert st["state"] == "available" and st["behind"] == 2
     assert [c["message"] for c in st["commits"]] == ["Add the thing", "First"]  # newest first
-    assert st["latest"]["sha"] == NEW and "_download" not in st
-    assert seen[0].headers["authorization"] == "Bearer " + "t" * 30
+    assert st["latest"]["sha"] == NEW and st["latest"]["version"] == "0.3.0"
+    assert "_download" not in st and "sha256" not in st["latest"]
+    # The release is read from github.com without the token; only the API call carries it.
+    assert seen[0].url.host == "github.com" and "authorization" not in seen[0].headers
+    assert seen[1].headers["authorization"] == "Bearer " + "t" * 30
 
 
 def test_check_up_to_date(make):
-    assert make(installed=NEW).check()["state"] == "current"
+    seen = []
+    assert make(installed=NEW, seen=seen).check()["state"] == "current"
+    assert [r.url.host for r in seen] == ["github.com"]  # nothing to compare: no API call
 
 
-def test_installed_ahead_of_main_is_not_an_update(make):
+def test_installed_ahead_of_its_channel_is_not_an_update(make):
     routes = {**ROUTES, f"/repos/o/r/compare/{OLD}...{NEW}": {"ahead_by": 0, "behind_by": 3, "commits": []}}
-    assert make(routes=routes).check()["state"] == "current"
+    assert make(routes=routes).check()["state"] == "current"  # e.g. a beta copy switched to stable
+
+
+def test_beta_channel_reads_the_beta_release(make):
+    routes = {"/o/r/releases/download/beta/build.json": {**BUILD, "tag": "beta", "version": "0.3.0.4"},
+              f"/repos/o/r/compare/{OLD}...{NEW}": ROUTES[f"/repos/o/r/compare/{OLD}...{NEW}"]}
+    u = make(routes=routes, channel="beta")
+    assert u.check()["latest"]["version"] == "0.3.0.4"
+    assert u.status["_download"] == "https://github.com/o/r/releases/download/beta/Gabe-mac.zip"
+
+
+def test_no_stable_release_yet(make):
+    st = make(routes={}).check()
+    assert st["state"] == "error" and st["error"] == "No stable release yet."
+
+
+def test_release_without_a_build_for_this_computer(make):
+    routes = {"/o/r/releases/latest/download/build.json": {**BUILD, "files": {"GabeSetup.exe": "d" * 64}}}
+    st = make(routes=routes).check()
+    assert st["state"] == "error" and "no build for this computer" in st["error"]
 
 
 def test_unknown_build_offers_update_but_not_automatically(make):
@@ -84,36 +114,23 @@ def test_unknown_build_offers_update_but_not_automatically(make):
 
 
 def test_bad_token_is_a_plain_error(make):
-    st = make(routes={"/repos/o/r/releases/tags/mac-latest": 401}).check()
+    st = make(routes={**ROUTES, f"/repos/o/r/compare/{OLD}...{NEW}": 401}).check()
     assert st["state"] == "error" and "token" in st["error"]
 
 
-def test_windows_uses_latest_successful_build(make):
-    routes = {
-        "/repos/o/r/actions/workflows/windows.yml/runs": {"workflow_runs": [
-            {"id": 2, "head_sha": NEW, "head_commit": {"message": "Built"}, "updated_at": "x"}]},
-        "/repos/o/r/actions/runs/2/artifacts": {"artifacts": [
-            {"name": "Gabe-portable", "archive_download_url": "https://api.github.com/x/1/zip"},
-            {"name": "GabeSetup", "expired": False, "archive_download_url": "https://api.github.com/x/2/zip"}]},
-        f"/repos/o/r/compare/{OLD}...{NEW}": ROUTES[f"/repos/o/r/compare/{OLD}...{NEW}"],
-    }
-    u = make(kind="windows_app", routes=routes)
-    st = u.check()
-    assert st["state"] == "available" and st["latest"]["message"] == "Built"
-    assert u.status["_download"].endswith("/2/zip")
+def test_checks_without_a_token(make, monkeypatch):
+    monkeypatch.setattr(upd, "github_token", lambda: None)
+    seen = []
+    u = make(kind="windows_app", seen=seen)
+    assert u.check()["state"] == "available"
+    assert not any("authorization" in r.headers for r in seen)
+    assert u.status["_download"] == "https://github.com/o/r/releases/download/v0.3.0/GabeSetup.exe"
 
 
-def test_windows_install_unpacks_installer_and_quits(make, monkeypatch, tmp_path):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("GabeSetup.exe", b"MZ fake")
-    routes = {
-        "/repos/o/r/actions/workflows/windows.yml/runs": {"workflow_runs": [{"id": 2, "head_sha": NEW}]},
-        "/repos/o/r/actions/runs/2/artifacts": {"artifacts": [
-            {"name": "GabeSetup", "archive_download_url": "https://api.github.com/x/2/zip"}]},
-        "/x/2/zip": buf.getvalue(),
-        f"/repos/o/r/compare/{OLD}...{NEW}": ROUTES[f"/repos/o/r/compare/{OLD}...{NEW}"],
-    }
+def test_windows_install_runs_the_installer_and_quits(make, monkeypatch, tmp_path):
+    exe = b"MZ fake"
+    routes = {**ROUTES, "/o/r/releases/latest/download/build.json": {**BUILD, "files": {"GabeSetup.exe": sha256(exe)}},
+              "/o/r/releases/download/v0.3.0/GabeSetup.exe": exe}
     u = make(kind="windows_app", routes=routes)
     spawned, quit = [], []
     u.quit_app = lambda: quit.append(1)
@@ -122,32 +139,30 @@ def test_windows_install_unpacks_installer_and_quits(make, monkeypatch, tmp_path
     monkeypatch.setattr(upd.threading, "Timer", lambda t, fn: type("T", (), {"start": lambda self: fn()})())
     st = u.install()
     assert st["state"] == "installing" and quit == [1]
-    assert (u.dir / "GabeSetup.exe").read_bytes() == b"MZ fake"
+    assert (u.dir / "GabeSetup.exe").read_bytes() == exe
     script = (u.dir / "update.ps1").read_text()
     assert "/VERYSILENT" in script and str(tmp_path / "Gabe" / "Gabe.exe") in script
     assert spawned[0][0] == "powershell.exe"
     assert json.loads(u.attempt_file.read_text())["sha"] == NEW
 
 
-def test_mac_uses_the_published_build(make):
-    seen = []
-    u = make(seen=seen)
-    st = u.check()
-    assert st["state"] == "available" and st["latest"]["message"] == "Add the thing" and st["behind"] == 2
-    assert u.status["_download"] == f"{API}/releases/assets/2"
-    assert seen[1].headers["accept"] == "application/octet-stream"
-
-
-def test_mac_without_a_build_yet(make):
-    st = make(routes={"/repos/o/r/releases/tags/mac-latest": {"assets": []}}).check()
-    assert st["state"] == "error" and "Mac build" in st["error"]
+def test_a_download_that_doesnt_match_is_not_installed(make, monkeypatch, tmp_path):
+    routes = {**ROUTES, "/o/r/releases/download/v0.3.0/GabeSetup.exe": b"MZ tampered"}
+    u = make(kind="windows_app", routes=routes)
+    monkeypatch.setattr(upd, "app_bundle", lambda: tmp_path / "Gabe")
+    monkeypatch.setattr(u, "_spawn", lambda argv: pytest.fail("installer ran"))
+    with pytest.raises(UpdateError, match="didn't match"):
+        u.install()
+    assert not (u.dir / "GabeSetup.exe").exists() and u.status["state"] == "error"
 
 
 def test_mac_install_swaps_in_the_download_and_quits(make, monkeypatch, tmp_path):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("Gabe.app/Contents/Info.plist", b"<plist/>")
-    routes = {**ROUTES, "/repos/o/r/releases/assets/2": buf.getvalue()}
+    data = buf.getvalue()
+    routes = {**ROUTES, "/o/r/releases/latest/download/build.json": {**BUILD, "files": {"Gabe-mac.zip": sha256(data)}},
+              "/o/r/releases/download/v0.3.0/Gabe-mac.zip": data}
     app = tmp_path / "Apps" / "Gabe.app"
     app.parent.mkdir()
     monkeypatch.setattr(upd, "app_bundle", lambda: app)
@@ -163,6 +178,15 @@ def test_mac_install_swaps_in_the_download_and_quits(make, monkeypatch, tmp_path
     assert f"ditto '{u.dir / 'new' / 'Gabe.app'}' '{app}'" in script and f"open '{app}'" in script
     assert spawned == [["/bin/sh", str(u.dir / "update.sh")]]
     assert json.loads(u.attempt_file.read_text())["sha"] == NEW
+
+
+def test_mac_script_only_takes_builds_from_the_same_team():
+    script = upd.mac_script(pid=1, new=Path("/tmp/new/Gabe.app"), app=Path("/Applications/Gabe.app"),
+                            result=Path("/tmp/result.json"))
+    assert 'fail "signed by a different team"' in script
+    assert "spctl --assess --type execute '/tmp/new/Gabe.app' || fail" in script
+    # The checks come before the old app is moved aside.
+    assert script.index("different team") < script.index("mv '/Applications/Gabe.app'")
 
 
 def test_mac_install_in_a_folder_this_account_cant_change(make, monkeypatch, tmp_path):
@@ -220,8 +244,13 @@ def test_api_endpoints(config_file, monkeypatch, tmp_path):
     config_file.write_text(config_file.read_text() + "\nupdates: {repo: o/r}\n")
     app = create_app(config_file, run_schedules=False, run_slack=False)
     app.state.updater.kind = "mac_app"
-    app.state.updater._transport = github(ROUTES)
+    app.state.updater._transport = github({**ROUTES, "/o/r/releases/download/beta/build.json": {**BUILD, "tag": "beta"}})
     c = TestClient(app)
-    assert c.post("/api/updates/check").json()["state"] == "current"
+    st = c.post("/api/updates/check").json()
+    assert st["state"] == "current" and st["channel"] == "stable" and st["installed"]["version"]
     assert c.put("/api/updates/settings", json={"auto": False}).json()["auto"] is False
     assert "auto: false" in config_file.read_text()
+    st = c.put("/api/updates/settings", json={"channel": "beta"}).json()
+    assert st["channel"] == "beta" and st["state"] == "current"  # checked again on the new channel
+    assert "channel: beta" in config_file.read_text()
+    assert c.put("/api/updates/settings", json={"channel": "nightly"}).status_code == 400
