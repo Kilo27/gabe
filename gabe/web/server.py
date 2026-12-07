@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -34,7 +34,7 @@ from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
 from gabe.policy import Decision, Declined, Policy, people, standing_offer
 from gabe.tools.registry import Risk, Tool, ToolRegistry
-from gabe.updater import TOKEN_NAME, UpdateError, Updater, UpdateSettings
+from gabe.updater import CHANNELS, TOKEN_NAME, UpdateError, Updater, UpdateSettings
 from gabe.web.state import WebState, check_args, friendly_error, new_id, now
 
 STATIC = Path(__file__).parent / "static"
@@ -48,12 +48,32 @@ def faq_provider(cfg):
     return cfg.make_provider()
 
 
+def check_anthropic_key(key: str, base_url: str | None = None) -> None:
+    """Raise a 400 with plain words unless Anthropic accepts the key (listing models costs nothing)."""
+    import anthropic
+
+    try:
+        anthropic.Anthropic(api_key=key, base_url=base_url or None, max_retries=0, timeout=20).models.list(limit=1)
+    except anthropic.AuthenticationError:
+        raise HTTPException(400, "That key didn't work. Check it was copied in full.") from None
+    except anthropic.PermissionDeniedError:
+        raise HTTPException(400, "That key can't use the API. Check its workspace in the Anthropic Console.") from None
+    except anthropic.APIConnectionError:
+        raise HTTPException(400, "Couldn't reach Anthropic. Check the internet connection, then try again.") from None
+    except anthropic.APIError as e:
+        raise HTTPException(400, friendly_error(e)) from None
+
+
 def create_app(config_path: str | Path, token: str | None = None, desktop: bool = False,
                resume_when: "threading.Event | None" = None, run_schedules: bool = True,
                run_slack: bool = True, run_updates: bool | None = None,
-               slack_reader_factory=None) -> FastAPI:
+               slack_reader_factory=None, keys_loaded: "threading.Event | None" = None) -> FastAPI:
     """`token`: when set, every /api call must carry it (X-Gabe-Token). The desktop app sets a
-    fresh one per launch so other programs and web pages on this computer can't use the API."""
+    fresh one per launch so other programs and web pages on this computer can't use the API.
+
+    `resume_when`: set once Gabe's model has its key; work that needs the model waits for it.
+    `keys_loaded`: set once the desktop app has looked in the keychain (until then the welcome
+    screen doesn't ask for a key that may just not have loaded yet)."""
     state = WebState(Path(config_path))
     app = FastAPI(title="Gabe", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.gabe = state
@@ -236,6 +256,22 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     def bad(msg: str, code: int = 400):
         raise HTTPException(code, msg)
+
+    # A second copy of the desktop app asks this one to come forward, then quits. It has its own
+    # secret (data/instance.json), which allows nothing else: the API token never leaves memory.
+    app.state.focus = None
+    app.state.focus_token = None
+
+    @app.post("/focus", include_in_schema=False)
+    def focus(request: Request):
+        import hmac
+
+        want = app.state.focus_token
+        if not want or not hmac.compare_digest(request.headers.get("x-gabe-focus", ""), want):
+            raise HTTPException(403, "Not allowed.")
+        if app.state.focus:
+            app.state.focus()
+        return {"ok": True}
 
     # -- helpers ---------------------------------------------------------------
 
@@ -1164,6 +1200,41 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         person_audit("open_claude_code", {"folder": str(cfg.root)})
         return {"ok": True}
 
+    # -- first run -------------------------------------------------------------------
+
+    def model_has_key() -> bool:
+        cfg = state.config()
+        return model_ready(cfg.provider, cfg.providers)
+
+    def key_arrived() -> None:
+        """Work that waits for the model (resumed runs, jobs, Slack, the brief) can start."""
+        if resume_when is not None and model_has_key():
+            resume_when.set()
+
+    @app.get("/api/setup")
+    def setup():
+        checking = keys_loaded is not None and not keys_loaded.is_set()
+        return {"checking": checking, "needs_key": not checking and not model_has_key()}
+
+    @app.post("/api/setup/key")
+    def setup_key(payload: dict = Body(...)):
+        """The welcome screen: check the key works, then keep it in the keychain."""
+        key = str(payload.get("key", "")).strip()
+        if len(key) < 20 or any(c.isspace() for c in key):
+            bad("That doesn't look like an API key.")
+        cfg = state.config()
+        where = own_key_env(cfg.provider, cfg.providers)
+        if where is None:
+            bad("Gabe's model doesn't take a key. Check Settings → Advanced.")
+        env, spec = where
+        if spec.get("kind", "anthropic") == "anthropic":
+            check_anthropic_key(key, spec.get("base_url"))
+        store_key(env, key)
+        state.sessions.reset_idle()
+        key_arrived()
+        person_audit("edit_settings", {"section": "model", "action": "api key set (welcome)"})
+        return setup()
+
     @app.put("/api/settings/api-key")
     def save_api_key(payload: dict = Body(...)):
         """Store the model API key in the OS keychain (desktop app)."""
@@ -1177,13 +1248,15 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         except Exception as e:
             bad(f"Couldn't save the key to the keychain: {e}")
         state.sessions.reset_idle()  # rebuild agents so they pick up the new key
+        key_arrived()
         person_audit("edit_settings", {"section": "model", "action": "api key " + ("set" if key else "removed")})
         return {"key_set": bool(key)}
 
     # -- providers and models ------------------------------------------------------
     # Several providers at once; Gabe's own model and each tier can be on any of them.
 
-    from gabe.providers import KINDS, all_specs, has_key, key_env, main_name, own_model, split_ref, tier_models
+    from gabe.providers import (KINDS, all_specs, has_key, key_env, main_name, model_ready, own_key_env, own_model,
+                                split_ref, tier_models)
 
     def models_settings(cfg) -> dict:
         main = main_name(cfg.provider)
@@ -1279,6 +1352,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             if key is not None:
                 store_key(env, key or None)
                 state.sessions.reset_idle()
+                key_arrived()
                 person_audit("edit_settings", {"section": "model", "action": f"{name} key " + ("set" if key else "removed")})
             return settings()
         if not PROVIDER_NAME.fullmatch(name):
@@ -1311,6 +1385,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
         state.edit_config(fn)
         state.sessions.reset_idle()
+        key_arrived()
         person_audit("edit_settings", {"section": "model", "action": f"provider {name} saved",
                                        "kind": kind, "base_url": base_url})
         return settings()
@@ -1378,15 +1453,43 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     @app.put("/api/updates/settings")
     def update_settings(payload: dict = Body(...)):
+        channel = payload.get("channel")
+        if channel is not None and channel not in CHANNELS:
+            bad("Unknown update channel.")
+
         def fn(raw):
             u = raw.setdefault("updates", {}) or {}
             if "auto" in payload:
                 u["auto"] = bool(payload["auto"])
+            if channel:
+                u["channel"] = channel
             raw["updates"] = u
 
         state.edit_config(fn)
-        person_audit("edit_settings", {"section": "updates"})
-        return updater.public()
+        person_audit("edit_settings", {"section": "updates", **({"channel": channel} if channel else {})})
+        return updater.check() if channel and updater.kind != "package" else updater.public()
+
+    # -- this computer -------------------------------------------------------------
+
+    @app.get("/api/settings/login-item")
+    def get_login_item():
+        from gabe import login_item
+
+        ok = login_item.supported()
+        return {"supported": ok, "enabled": ok and login_item.is_enabled()}
+
+    @app.put("/api/settings/login-item")
+    def put_login_item(payload: dict = Body(...)):
+        from gabe import login_item
+
+        if not login_item.supported():
+            bad("Only the installed app can open at sign-in.")
+        try:
+            login_item.set_enabled(bool(payload.get("enabled")))
+        except Exception as e:
+            bad(f"Couldn't change that: {e}")
+        person_audit("edit_settings", {"section": "login_item", "enabled": bool(payload.get("enabled"))})
+        return get_login_item()
 
     @app.put("/api/updates/token")
     def update_token(payload: dict = Body(...)):

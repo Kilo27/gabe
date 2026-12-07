@@ -187,6 +187,27 @@ def key_vars(cfg: dict[str, Any] | None, extra: dict[str, Any] | None = None) ->
     return out
 
 
+def own_key_env(cfg: dict[str, Any] | None, extra: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]] | None:
+    """Where the key for Gabe's own model goes: (environment variable, provider settings). None
+    when that provider takes no key (a local server)."""
+    import re
+
+    specs = all_specs(cfg, extra)
+    spec = specs.get(own_model(cfg or {}, extra).split(":", 1)[0]) or {}
+    m = re.fullmatch(r"\$\{(\w+)\}", str(spec.get("api_key") or ""))
+    if m:
+        return m.group(1), spec
+    if spec.get("kind", "anthropic") == "anthropic" and not spec.get("api_key"):
+        return "ANTHROPIC_API_KEY", spec
+    return None
+
+
+def model_ready(cfg: dict[str, Any] | None, extra: dict[str, Any] | None = None) -> bool:
+    """Whether Gabe's own model can be reached: its provider has a key, or takes none."""
+    specs = all_specs(cfg, extra)
+    return has_key(specs.get(own_model(cfg or {}, extra).split(":", 1)[0]) or {}) is not False
+
+
 def has_key(spec: dict[str, Any]) -> bool | None:
     """Whether a provider's key is there. None: it doesn't take one (a local server)."""
     import os

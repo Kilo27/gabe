@@ -12,21 +12,51 @@ lives in configuration, playbooks and pluggable integrations, not in the core.
 > The goal is to run fully on-prem on GLM 5.3 served from a local GPU box. The provider
 > layer is already in place for that.
 
-## Install on a Mac
+## Install
 
-Paste this into Terminal:
+Download from **https://kilo27.github.io/gabe/**. The page picks Mac or Windows.
+
+- **Mac** (Apple silicon, macOS 12 or later): open `Gabe.dmg` and drag Gabe to Applications.
+  Gabe isn't notarised by Apple yet, so macOS blocks it the first time. Go to System Settings →
+  Privacy & Security and choose **Open Anyway**. Updates don't ask again.
+- **Windows** (10 or 11, 64-bit): run `GabeSetup.exe`. It installs for you only, so no admin
+  rights are needed, and it adds Microsoft Edge WebView2 if the PC doesn't have it. The installer
+  isn't code signed yet, so SmartScreen may ask once: **More info** → **Run anyway**.
+
+On first open, Gabe asks for an [Anthropic API key](https://console.anthropic.com/settings/keys).
+After that:
+
+- It opens when you sign in. Turn that off in Settings → Advanced.
+- It keeps itself up to date from the stable releases.
+
+Direct links to the latest release:
+
+- [Gabe.dmg](https://github.com/Kilo27/gabe/releases/latest/download/Gabe.dmg)
+- [GabeSetup.exe](https://github.com/Kilo27/gabe/releases/latest/download/GabeSetup.exe)
+
+On a Mac you can also install from Terminal. This works without admin rights: it uses
+`~/Applications` on a standard account.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kilo27/gabe/main/install.sh | sh
 ```
 
-It downloads the latest build, puts Gabe in Applications and opens it. Nothing else to install;
-Gabe keeps itself up to date after that. Needs an Apple silicon Mac (M1 or later). No admin
-rights needed: on a standard account it goes in your own Applications folder (`~/Applications`).
+**Where things are kept:**
 
-Or download **Gabe.dmg** from the [mac-latest release](https://github.com/Kilo27/gabe/releases/tag/mac-latest)
-and drag Gabe to Applications. Until builds are notarized (see below), macOS blocks the first
-open: System Settings → Privacy & Security → **Open Anyway**. The Terminal command avoids that.
+| | Mac | Windows |
+|---|---|---|
+| Settings and data | `~/Library/Application Support/Gabe/` | `%APPDATA%\Gabe\` |
+| Keys | the Keychain | Credential Manager |
+| Logs | `data/logs/` (Settings → Advanced → Logs) | `data/logs/` (Settings → Advanced → Logs) |
+
+**To uninstall:**
+
+- **Mac:** quit Gabe and move it to the Bin. Delete `~/Library/LaunchAgents/app.gabe.desktop.plist`
+  so it doesn't try to open at sign-in.
+- **Windows:** Settings → Apps → Gabe → Uninstall.
+- Either way, your data stays in the folder above until you delete it.
+
+Releases, update channels and signing: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Quick start (from source)
 
@@ -56,31 +86,27 @@ packaging/macos/build.sh        # → dist/macos/Gabe.app, Gabe.dmg, Gabe-mac.zi
 gabe app                        # run it from source instead
 ```
 
-The **Mac app** GitHub Actions workflow builds it on every PR and push to `main`; pushes to `main`
-replace the files on the `mac-latest` release, which the installer and installed copies download.
-Optional repo secrets:
-
-- `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD`: the signing identity. Run
-  `packaging/macos/upload_signing_cert.sh` once to use your "Gabe Local Signing" certificate, so
-  every build has the same signature and updates keep Gabe's Keychain and notification
-  permissions. Without it builds are ad-hoc signed and macOS asks again after each update.
-- A Developer ID certificate in those secrets plus `APPLE_ID`, `APPLE_TEAM_ID` and
-  `APPLE_APP_PASSWORD` (an app-specific password): builds are notarized and the .dmg opens with
-  no warning.
-- `GOOGLE_OAUTH_CLIENT_JSON`: Sign in with Google.
+GitHub Actions builds both apps on every PR (**Mac app**, **Windows app**). The **Release**
+workflow builds and publishes them on every push to `main` (beta) and on `v*` tags (stable); see
+[docs/RELEASING.md](docs/RELEASING.md).
 
 Windows: `packaging\windows\build.ps1` on a Windows PC (needs Python, Node, Inno Setup 6) gives
 `dist\windows\GabeSetup.exe` (installs per user, no admin) and the app folder
-`dist\windows\Gabe\Gabe.exe`. It can't be built on a Mac: the **Windows app** GitHub Actions
-workflow builds it on every PR and push to `main`, and attaches `GabeSetup.exe` to a release for
-`v*` tags. Add a `GOOGLE_OAUTH_CLIENT_JSON` repo secret to include Sign in with Google. Settings
-live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
+`dist\windows\Gabe\Gabe.exe`. It can't be built on a Mac.
+
+Mac builds (`packaging/macos/build.sh`):
 
 - The build quits a running Gabe and replaces `/Applications/Gabe.app`, so it survives the
   checkout being deleted. `INSTALL=0` skips that; `INSTALL_DIR=~/Applications` installs there.
-- Settings and data live in `~/Library/Application Support/Gabe/` (`config/`, `data/`); the
-  first launch copies a starter config there. `GABE_HOME` overrides the location.
-- The Anthropic API key is entered in Settings → Advanced and kept in the macOS Keychain.
+- The version comes from git tags (`packaging/version.py`); `GABE_VERSION=0.2.0` overrides it.
+
+The desktop app:
+
+- The first launch copies a starter config into the data folder. `GABE_HOME` overrides where
+  that folder is.
+- The welcome screen takes the Anthropic API key. Later it's changed in Settings → Advanced, and
+  it's kept in the Keychain or Credential Manager.
+- Only one copy runs at a time. Opening Gabe again brings the open window forward.
 - Gmail: Settings → Connections → Email → Sign in with Google.
 - Google Calendar: Settings → Connections → Calendar → Sign in with Google. Today shows the day's meetings.
 - The daily brief is written on schedule while the app is open. If it was missed (the app
@@ -109,29 +135,43 @@ live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
   The run waits for your answer. The first time, macOS asks to allow Gabe's notifications.
 - After installing a new build, macOS may ask once to let Gabe read its key from the
   Keychain ("Always Allow"). The window opens regardless; Gabe can't reach the AI until then.
-- Run `packaging/macos/make_signing_cert.sh` once: it creates a local "Gabe Local Signing"
-  certificate that the build then uses, so every build has the same signature and macOS keeps
-  Gabe's notification and Keychain permissions. Other Macs still need a Developer ID
-  (`SIGN_ID`) and a notarized .dmg.
+- For local builds, run `packaging/macos/make_signing_cert.sh` once. It creates a "Gabe Local
+  Signing" certificate that the build then uses, so every build has the same signature and macOS
+  keeps Gabe's notification and Keychain permissions. CI signs release builds with the same
+  certificate once it's uploaded ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Updates
 
-Each copy of Gabe keeps itself up to date from this repository's `main` branch (Settings →
-Advanced, or `gabe update` in a checkout). It checks every hour and, by default, installs as soon
-as nothing is running; "Ask first" waits for **Update now**.
+Each copy of Gabe keeps itself up to date from this repository's releases (Settings → Advanced,
+or `gabe update` in a checkout). It checks every hour and, by default, installs as soon as
+nothing is running. "Ask first" waits for **Update now**.
 
-- **Mac:** downloads `Gabe-mac.zip` from the `mac-latest` release, swaps it in where the app is
-  and reopens it. No token or build tools needed.
-- **Windows:** installs `GabeSetup.exe` from the newest successful **Windows app** build of
-  `main`, silently, then reopens Gabe.
-- **Checkout:** `git pull --ff-only` and `pip install -e .`; restart Gabe yourself.
-- **Windows** needs a GitHub token (GitHub only serves workflow files to signed-in users): a
-  fine-grained token with **Contents: read** and **Actions: read**, pasted into Settings →
-  Advanced (kept in the keychain). `GITHUB_TOKEN`/`GH_TOKEN` or a `gh auth login` also work.
-- Builds record their commit in `gabe/_build.py`; that's what's compared with GitHub. A build
-  that's ahead of `main` (a feature branch) isn't replaced. `updates:` in `gabe.yaml` sets
-  `repo`, `branch`, `auto` and `check_every_hours`. The install log is
-  `data/updates/update.log`.
+There are two channels:
+
+- **Stable** is the default. It gets the newest `v*` release.
+- **Beta** gets every push to `main`. Switching back to Stable never downgrades: a copy stays
+  where it is until a stable release is newer.
+
+How each kind of install updates:
+
+- **Mac:** downloads `Gabe-mac.zip`, checks its sha256 against the release, swaps it in where the
+  app is and reopens it. A copy signed with a Developer ID only takes builds from the same team,
+  and only notarised ones.
+- **Windows:** downloads `GabeSetup.exe`, checks its sha256, installs it silently and reopens
+  Gabe.
+- **Checkout:** `git pull --ff-only` and `pip install -e .`, then restart Gabe yourself.
+
+No GitHub token is needed. Release files come from github.com, and the API is only asked which
+commits are new.
+
+Details:
+
+- Builds record their commit, version and channel in `gabe/_build.py`. The commit is what's
+  compared with the release.
+- A build that's ahead of its channel (a feature branch, or beta on Stable) isn't replaced.
+- `updates:` in `gabe.yaml` sets `repo`, `channel`, `branch` (checkouts), `auto` and
+  `check_every_hours`.
+- The install log is `data/updates/update.log`.
 
 The app has six screens: **Today** (what needs you, decided in place; the brief, calendar and
 email), **Ask Gabe**, **Tasks**, **Activity** (what each agent did, with a timeline per agent),

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Plug, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, FolderOpen, Loader2, Plug, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useParams } from "react-router-dom";
 import { GoogleButton } from "../components/GoogleButton";
 import { ThemeSwitch } from "../components/Shell";
-import { api, native, type Decision, type Faq, type Job, type McpServer, type ProviderKind, type ProviderRow, type Settings, type Updates } from "../api";
+import { api, native, type Decision, type Faq, type Job, type McpServer, type ProviderKind, type LoginItem, type ProviderRow, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
 import { ASK_ROWS, DECISION_WORDS, RISK, common, humanize, tool } from "../lib/tools";
 import SlackWatchPage from "./SlackWatch";
@@ -671,6 +671,7 @@ function UpdatesTab() {
   const check = useMutation({ mutationFn: () => api.post<Updates>("/api/updates/check"), onSuccess: set, onError });
   const install = useMutation({ mutationFn: () => api.post<Updates>("/api/updates/install"), onSuccess: set, onError });
   const auto = useMutation({ mutationFn: (v: boolean) => api.put<Updates>("/api/updates/settings", { auto: v }), onSuccess: set, onError });
+  const channel = useMutation({ mutationFn: (v: Updates["channel"]) => api.put<Updates>("/api/updates/settings", { channel: v }), onSuccess: set, onError });
   const [token, setToken] = useState("");
   const saveToken = useMutation({
     mutationFn: (t: string) => api.put<Updates>("/api/updates/token", { token: t }),
@@ -697,9 +698,9 @@ function UpdatesTab() {
       )}>
         <table className="table">
           <tbody>
-            <tr><th>Installed</th><td><code>{short(u.installed.commit)}</code> <span className="faint">{when(u.installed.built)}</span></td></tr>
-            {u.latest && <tr><th>Latest</th><td><code>{short(u.latest.sha)}</code> {u.latest.message} <span className="faint">{when(u.latest.date)}</span></td></tr>}
-            <tr><th>Source</th><td><code>{u.repo}</code> · <code>{u.branch}</code></td></tr>
+            <tr><th>Installed</th><td>Gabe {u.installed.version} <span className="faint"><code>{short(u.installed.commit)}</code> {when(u.installed.built)}</span></td></tr>
+            {u.latest && <tr><th>Latest</th><td>{u.latest.version ? `Gabe ${u.latest.version}` : <code>{short(u.latest.sha)}</code>} {u.latest.message} <span className="faint">{when(u.latest.date)}</span></td></tr>}
+            <tr><th>Source</th><td><code>{u.repo}</code> · <code>{u.kind === "source" ? u.branch : u.channel}</code></td></tr>
           </tbody>
         </table>
         {!u.supported && <Notice hue="settings" icon={AlertTriangle}>This copy can't update itself.</Notice>}
@@ -718,13 +719,19 @@ function UpdatesTab() {
       </Section>
       {u.supported && u.kind !== "source" && (
         <Section title="Automatic updates">
-          <Segmented label="Automatic updates" value={u.auto ? "on" : "off"} onChange={(v) => auto.mutate(v === "on")} options={[
-            { value: "on", label: "Install when idle" },
-            { value: "off", label: "Ask first" },
-          ]} />
+          <div className="row">
+            <Segmented label="Update channel" value={u.channel} onChange={(v) => channel.mutate(v)} options={[
+              { value: "stable", label: "Stable" },
+              { value: "beta", label: "Beta" },
+            ]} />
+            <Segmented label="Automatic updates" value={u.auto ? "on" : "off"} onChange={(v) => auto.mutate(v === "on")} options={[
+              { value: "on", label: "Install when idle" },
+              { value: "off", label: "Ask first" },
+            ]} />
+          </div>
         </Section>
       )}
-      {u.supported && (u.kind === "windows_app" || u.token) && (
+      {u.supported && u.token && (
         <Section title="GitHub token">
           {u.token && <Notice hue="tasks" icon={CheckCircle2} title={{ keychain: "Saved in your keychain", env: "From the environment", gh: "From the GitHub CLI" }[u.token]} action={
             u.token === "keychain" && <button className="btn btn-sm" onClick={() => confirm("Remove the GitHub token?") && saveToken.mutate("")}>Remove</button>
@@ -764,8 +771,35 @@ function NotesTab(_: { s: Settings }) {
   return <NotesList />;
 }
 
+function ThisComputer() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data: li } = useQuery({ queryKey: ["login-item"], queryFn: () => api.get<LoginItem>("/api/settings/login-item") });
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.put<LoginItem>("/api/settings/login-item", { enabled }),
+    onSuccess: (d) => qc.setQueryData(["login-item"], d),
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const nat = native();
+  if (!li?.supported && !nat) return null;
+  return (
+    <Section title="This computer">
+      <div className="row">
+        {li?.supported && (
+          <Segmented label="Open at sign-in" value={li.enabled ? "on" : "off"} onChange={(v) => save.mutate(v === "on")} options={[
+            { value: "on", label: "Open at sign-in" },
+            { value: "off", label: "Only when I open it" },
+          ]} />
+        )}
+        <span className="grow" />
+        {nat && <button className="btn" onClick={() => nat.open_logs()}><FolderOpen size={15} /> Logs</button>}
+      </div>
+    </Section>
+  );
+}
+
 function Advanced({ s }: { s: Settings }) {
-  return <><Model s={s} /><Customize s={s} /><UpdatesTab /></>;
+  return <><Model s={s} /><Customize s={s} /><UpdatesTab /><ThisComputer /></>;
 }
 
 export default function SettingsPage() {

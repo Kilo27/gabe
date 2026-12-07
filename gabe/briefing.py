@@ -219,6 +219,16 @@ def next_run(now: datetime, at: str, days: list[str]) -> datetime:
     return candidate
 
 
+FIRST_RUN = "first_run"  # in the data folder: the date this copy of Gabe was set up (gabe/desktop.py)
+
+
+def set_up_on(cfg: Config) -> str | None:
+    try:
+        return (cfg.data_dir / FIRST_RUN).read_text().strip() or None
+    except OSError:
+        return None
+
+
 def missed_brief(cfg: Config, now: datetime | None = None) -> bool:
     """True when today's brief was due (a brief day, after the brief time) but wasn't written,
     e.g. because the app was closed or crashed at that time."""
@@ -226,6 +236,8 @@ def missed_brief(cfg: Config, now: datetime | None = None) -> bool:
     now = now or datetime.now(company_tz(cfg))
     if s.paused or DAYS[now.weekday()] not in s.days:
         return False
+    if set_up_on(cfg) == now.date().isoformat():
+        return False  # Gabe was set up today: the first brief is the next scheduled one
     hour, minute = (int(x) for x in s.time.split(":"))
     due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     return now >= due and not (s.output_dir / f"{now:%Y-%m-%d}.md").exists()

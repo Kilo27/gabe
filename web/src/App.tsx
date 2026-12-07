@@ -1,5 +1,8 @@
-import { Link, Navigate, Route, Routes } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
+import { api, type Setup } from "./api";
 import { PageHeader } from "./components/ui";
 import { Shell } from "./components/Shell";
 import Activity from "./pages/Activity";
@@ -9,8 +12,21 @@ import Chat from "./pages/Chat";
 import SettingsPage from "./pages/Settings";
 import Tasks from "./pages/Tasks";
 import Today from "./pages/Today";
+import Welcome from "./pages/Welcome";
 
 export default function App() {
+  const navigate = useNavigate();
+  const [skipped, setSkipped] = useState(false);
+  // Until Gabe's model has a key, the welcome screen asks for one. While the keychain is still
+  // being read ("checking"), the app shows as usual rather than asking for a key it may have.
+  const { data: setup } = useQuery({
+    queryKey: ["setup"],
+    queryFn: () => api.get<Setup>("/api/setup"),
+    refetchInterval: (q) => (q.state.data?.checking ? 1000 : false),
+  });
+  if (setup?.needs_key && !skipped) {
+    return <Welcome onOtherProvider={() => { setSkipped(true); navigate("/settings/advanced"); }} />;
+  }
   return (
     <Shell>
       <Routes>
