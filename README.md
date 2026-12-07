@@ -8,7 +8,7 @@ an approval policy that each company sets.
 It's built to fit into any company's existing processes. Everything company-specific
 lives in configuration, playbooks and pluggable integrations, not in the core.
 
-> **Status:** early scaffold (v0.1). Runs today on the Anthropic API (Claude Opus 5.5).
+> **Status:** early scaffold (v0.2). Runs today on the Anthropic API (Claude Opus 5.5).
 > The goal is to run fully on-prem on GLM 5.3 served from a local GPU box. The provider
 > layer is already in place for that.
 
@@ -34,8 +34,8 @@ Direct links to the latest release:
 - [Gabe.dmg](https://github.com/Kilo27/gabe/releases/latest/download/Gabe.dmg)
 - [GabeSetup.exe](https://github.com/Kilo27/gabe/releases/latest/download/GabeSetup.exe)
 
-On a Mac you can also install from Terminal. This works without admin rights: it uses
-`~/Applications` on a standard account.
+On a Mac you can also install from Terminal. macOS doesn't ask to Open Anyway this way, and it
+works without admin rights: it uses `~/Applications` on a standard account.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kilo27/gabe/main/install.sh | sh
@@ -110,7 +110,8 @@ The desktop app:
 - Gmail: Settings → Connections → Email → Sign in with Google.
 - Google Calendar: Settings → Connections → Calendar → Sign in with Google. Today shows the day's meetings.
 - The daily brief is written on schedule while the app is open. If it was missed (the app
-  was closed or crashed at brief time), it's written when the app next starts.
+  was closed or crashed at brief time), it's written when the app next starts, except on the
+  day Gabe was set up.
 - Work cut off by a restart or crash is picked up again on start. Gabe gets the original
   request and the steps already done, so it doesn't repeat them. A job that keeps taking the
   app down is stopped after two retries. Approvals and questions left unanswered are asked again.
@@ -133,12 +134,13 @@ The desktop app:
 - When Gabe or a bot asks you something (`ask_user`) or needs an approval, you get a macOS
   notification (click it to answer), a Dock badge with the count, and a banner in the app.
   The run waits for your answer. The first time, macOS asks to allow Gabe's notifications.
-- After installing a new build, macOS may ask once to let Gabe read its key from the
-  Keychain ("Always Allow"). The window opens regardless; Gabe can't reach the AI until then.
+- When Gabe's signature changes (an ad-hoc build, or the first build signed a new way), macOS
+  asks once to let Gabe read its key from the Keychain ("Always Allow"). The window opens
+  regardless; Gabe can't reach the AI until then.
 - For local builds, run `packaging/macos/make_signing_cert.sh` once. It creates a "Gabe Local
   Signing" certificate that the build then uses, so every build has the same signature and macOS
   keeps Gabe's notification and Keychain permissions. CI signs release builds with the same
-  certificate once it's uploaded ([docs/RELEASING.md](docs/RELEASING.md)).
+  certificate, from the `MACOS_CERT_P12` secret ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Updates
 
@@ -280,7 +282,8 @@ Plug in existing MCP servers (Notion, Linear, Slack...) with
   stderr goes to `data/mcp/logs/<server>.log`.
 - Gabe.app launches stdio servers with a minimal PATH: use an absolute `command`, or set
   `PATH` in `env` (e.g. `/opt/homebrew/bin:/usr/bin:/bin` for `npx`).
-- Remote servers take bearer headers only; OAuth sign-in isn't supported yet.
+- Remote servers take bearer headers, or `auth: oauth` for servers that need a browser
+  sign-in (Granola): sign in once from Settings → Connections.
 
 ## Changing your Gabe with Claude Code
 
