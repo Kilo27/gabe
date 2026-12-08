@@ -178,6 +178,20 @@ class GmailClient:
             "links": extract_links(payload),
         }
 
+    def thread(self, thread_id: str) -> list[dict[str, Any]]:
+        """The messages in a thread, oldest first: id, from, to, date, labels (no bodies)."""
+        t = (
+            self.svc.users().threads()
+            .get(userId="me", id=thread_id, format="metadata", metadataHeaders=["From", "To", "Date"])
+            .execute()
+        )
+        out = []
+        for m in t.get("messages", []):
+            h = _headers(m.get("payload", {}))
+            out.append({"id": m["id"], "from": h.get("from"), "to": h.get("to"), "date": h.get("date"),
+                        "labels": m.get("labelIds", []), "internal_date": m.get("internalDate")})
+        return out
+
     def address(self) -> str:
         """The connected mailbox's own address."""
         return self.svc.users().getProfile(userId="me").execute()["emailAddress"]

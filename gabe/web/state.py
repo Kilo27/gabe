@@ -17,7 +17,7 @@ import shutil
 import threading
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -609,6 +609,8 @@ class WebState:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.jobs_lock = threading.Lock()
         self._slack_pending: dict[str, str] = {}  # schedule id -> why, for a run a busy job missed
+        self._meeting_pending: list[tuple[str, str]] = []  # (schedule id, why) a busy job missed
+        self._meetings_checked: datetime | None = None
         # Live view of who is doing what: agent log name -> {"working": n, "now": {...}, "session": id}
         self.live: dict[str, dict[str, Any]] = {}
         self.live_lock = threading.Lock()
@@ -774,6 +776,11 @@ class WebState:
         if self._slack_pending and not cfg.paused:
             pending, self._slack_pending = self._slack_pending, {}
             self._run_slack_jobs(cfg, pending)
+        if not cfg.paused:
+            try:
+                started += self.run_after_meetings(cfg, at)
+            except Exception as e:  # e.g. the calendar is signed out: tried again in a few minutes
+                log.warning("checking for meetings that ended failed: %s", e or type(e).__name__)
         for s in schedules.claim_due(cfg, at):
             if cfg.paused:
                 schedules.record_run(cfg, s["id"], None, ran=False)
@@ -810,6 +817,45 @@ class WebState:
             except Exception as e:
                 log.warning("recurring job %s (%s) didn't start on a Slack message: %s", s["name"], s["id"], e)
         return started
+
+    MEETINGS_EVERY = timedelta(minutes=3)
+
+    def run_after_meetings(self, cfg: Config, at: datetime | None = None) -> list[str]:
+        """Run the jobs set to run after meetings, once for each meeting that just ended. Looks at
+        the calendar every few minutes, and only while such a job exists."""
+        from gabe import meetings
+        from gabe.integrations.calendar import calendar_spec, day_events
+
+        subs = {s["id"]: s for s in schedules.on_meetings(cfg)}
+        now = at or datetime.now(schedules.company_tz(cfg))
+        started: list[str] = []
+        pending, self._meeting_pending = self._meeting_pending, []
+        for sid_, why in pending:
+            if sid_ in subs:
+                self._run_for_meeting(subs[sid_], why, started)
+        if not subs or not calendar_spec(cfg):
+            return started
+        if at is None and self._meetings_checked and now - self._meetings_checked < self.MEETINGS_EVERY:
+            return started
+        self._meetings_checked = now
+        events = day_events(cfg, now.date())
+        if now.hour < 4:  # a late meeting from yesterday that ended after midnight's look
+            events = day_events(cfg, now.date() - timedelta(days=1)) + events
+        tz = schedules.company_tz(cfg)
+        for e in meetings.claim_ended(cfg, now, events):
+            for s in subs.values():
+                if meetings.matches(s, e, tz):
+                    self._run_for_meeting(s, meetings.trigger(e), started)
+        return started
+
+    def _run_for_meeting(self, s: dict[str, Any], why: str, started: list[str]) -> None:
+        try:
+            if self.run_schedule(s, trigger=why) is None:
+                self._meeting_pending.append((s["id"], why))  # busy: runs once it's free
+            else:
+                started.append(s["id"])
+        except Exception as e:
+            log.warning("recurring job %s (%s) didn't start after a meeting: %s", s["name"], s["id"], e)
 
     def run_schedule(self, s: dict[str, Any], trigger: str = "") -> str | None:
         """Run one recurring job now, in its conversation. Returns the job's id, or None if

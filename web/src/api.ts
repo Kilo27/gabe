@@ -91,12 +91,14 @@ export type EmailStatus = { state: "off" | "practice" | "missing_file" | "discon
 export type Task = {
   id: string; title: string; owner: string; due: string | null; notes: string; project: string;
   status: TaskStatus; created: string; source?: string; link?: string;
+  snoozed_until?: string | null; snoozed?: boolean;
   handled_by?: { agent: string; agent_id: string; session_id: string; at: string };
 };
 export type Schedule = {
   id: string; name: string; instruction: string; when: string; every_minutes: number | null; at: string | null;
-  days: string[]; between: string | null; paused: boolean; next_run: string; last_run: string | null; runs: number; session_id: string | null;
+  days: string[]; between: string | null; paused: boolean; next_run: string | null; last_run: string | null; runs: number; session_id: string | null;
   member?: string | null; member_name?: string | null;
+  on_slack_message?: boolean; after_meetings?: boolean; meetings_matching?: string | null;
 };
 export type TaskStatus = "open" | "in_progress" | "blocked" | "done" | "cancelled";
 
@@ -111,10 +113,17 @@ export type Approval = {
   offer?: StandingOffer | null;
 };
 export type FollowUp = {
-  id: string; source: "brief" | "email"; kind: "reply" | "task" | "prepare"; title: string; detail: string;
-  status: "open" | "done" | "dismissed"; created: string;
-  email?: { id: string; account: string; from: string; subject: string };
+  id: string; source: "brief" | "email" | "waiting"; kind: "reply" | "task" | "prepare" | "chase"; title: string; detail: string;
+  status: "open" | "done" | "dismissed"; created: string; snoozed_until?: string | null;
+  waiting_id?: string; since?: string; link?: string;
+  email?: { id: string; account: string; from: string; subject: string; to?: string };
   draft?: { to: string[]; subject: string; body: string };
+};
+export type Waiting = {
+  id: string; source: "email" | "slack" | "manual"; who: string; what: string; since: string; due: string | null;
+  status: "open" | "resolved" | "dismissed"; note?: string; link?: string; chased: string | null;
+  snoozed_until?: string | null; snoozed: boolean; age: string;
+  email?: { id: string; thread_id: string; account: string; to: string; subject: string };
 };
 export type StandingOffer = { agent: string; tool: string; people: string[] };
 export type Standing = StandingOffer & { id: string };

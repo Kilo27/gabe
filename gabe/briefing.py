@@ -74,6 +74,7 @@ Add these only when there is something to say, and leave the heading out otherwi
 - **Overdue** and **Due this week**, if they aren't already under Today's tasks.
 - **Slack**: only if Slack messages are given below. Who is waiting on the person and for what,
   decisions or questions put to them, and anything they promised. Skip chatter.
+- **Waiting on**: only if a <waiting> block is given below, its lines copied exactly.
 - **In case you missed it**: the nudges given below, using each line exactly.
 - **Quick Action**: one offer to close the brief, as a single sentence.
 
@@ -100,7 +101,7 @@ week, the calendar for the week and any nudges are given below.
 Write it short and plain, for a busy person. Include only the sections that have something in
 them, and leave the heading out otherwise. Possible headings: **Week at a glance** (one sentence),
 **Key meetings and milestones**, **Due in the next 7 days**, **Overdue backlog**,
-**Unanswered emails**, **In case you missed it** (the nudges given, exactly as written),
+**Unanswered emails**, **Waiting on** (the <waiting> lines given, exactly as written), **In case you missed it** (the nudges given, exactly as written),
 **Quick Action** (one offer, as a sentence). No "Watch list", no judgement about what was or
 wasn't done, and no closing questions. Output only the briefing, in Markdown."""
 
@@ -306,6 +307,24 @@ def nudge_block(cfg: Config, now: datetime, events: list[dict[str, Any]] | None)
     return f"\n\nIn case you missed it, already worked out. Use these lines exactly:\n<nudges>\n{body}\n</nudges>", nudges
 
 
+def waiting_block(cfg: Config, now: datetime, provider: Provider | None = None) -> str:
+    """What other people owe the person (gabe/waiting.py), checked first so it's up to date.
+    A check that fails still shows what was already known."""
+    from gabe import waiting
+
+    try:
+        waiting.check(cfg, provider=provider.for_tier("haiku") if provider else None,
+                      on_usage=lambda u: UsageLog(cfg.data_dir / "usage.jsonl").record(
+                          user=resolve_user(), task="waiting", agent="Waiting on", usage=u))
+    except Exception as e:
+        log.warning("Waiting on not checked before the brief: %s", e or type(e).__name__)
+    try:
+        return waiting.brief_block(cfg, now)
+    except Exception as e:
+        log.warning("Waiting on left out of the brief: %s", e or type(e).__name__)
+        return ""
+
+
 def run_briefing(cfg: Config, provider: Provider | None = None, on_event: EventHandler = _ignore,
                  weekly: bool = False) -> tuple[str, Path]:
     settings = BriefingSettings.from_config(cfg)
@@ -333,6 +352,7 @@ def run_briefing(cfg: Config, provider: Provider | None = None, on_event: EventH
         request += email_block(cfg, now, weekly)
     nudge_text, to_mark = nudge_block(cfg, now, events)
     request += nudge_text
+    request += waiting_block(cfg, now, provider)
 
     text = build_briefer(cfg, provider, on_event).send(request).strip()
     if events and any(e["title"] not in text for e in events):

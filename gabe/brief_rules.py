@@ -19,13 +19,15 @@ NUDGE_HEADING = "In case you missed it"
 # Daily brief: these three always appear, with one line if there's nothing in them.
 DAILY_FIXED = ["Emails", "Today's meetings", "Today's tasks"]
 # Everything else only appears when there is something to say.
-DAILY_OPTIONAL = ["Today at a glance", "Overdue", "Due this week", NUDGE_HEADING, "Quick Action"]
+WAITING_HEADING = "Waiting on"
+DAILY_OPTIONAL = ["Today at a glance", "Overdue", "Due this week", WAITING_HEADING, NUDGE_HEADING, "Quick Action"]
 WEEKLY_OPTIONAL = [
     "Week at a glance",
     "Key meetings and milestones",
     "Due in the next 7 days",
     "Overdue backlog",
     "Unanswered emails",
+    WAITING_HEADING,
     NUDGE_HEADING,
     "Quick Action",
 ]

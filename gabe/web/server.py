@@ -21,7 +21,8 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from gabe import schedules
+from gabe import schedules, waiting
+from gabe.snooze import is_snoozed, until as snooze_end
 from gabe.app import team_skills
 from gabe.followups import FollowUps, email_item, from_brief, write_draft
 from gabe.briefing import DAYS, BriefingSettings, build_briefer, company_tz, email_briefing, next_run, run_briefing
@@ -64,6 +65,9 @@ def check_anthropic_key(key: str, base_url: str | None = None) -> None:
         raise HTTPException(400, friendly_error(e)) from None
 
 
+WAITING_EVERY = 60 * 60  # seconds between looks at what other people owe the user
+
+
 def create_app(config_path: str | Path, token: str | None = None, desktop: bool = False,
                resume_when: "threading.Event | None" = None, run_schedules: bool = True,
                run_slack: bool = True, run_updates: bool | None = None,
@@ -92,12 +96,29 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         # wait for the API key first.
         if resume_when is not None:
             resume_when.wait()
+        last_waiting = time.monotonic() - WAITING_EVERY + 120  # first look two minutes after start
         while True:
             try:
                 state.run_due_schedules()
             except Exception:  # keep the loop alive across a bad config or store
                 log.exception("recurring jobs check failed")
+            if time.monotonic() - last_waiting > WAITING_EVERY:
+                last_waiting = time.monotonic()
+                check_waiting()
             time.sleep(20)
+
+    def check_waiting() -> dict[str, Any]:
+        """What other people owe the user (gabe/waiting.py): replies that came in, sent emails still
+        waiting on one, and a drafted chase for anything late. Quiet: a failure is only logged."""
+        cfg = state.config()
+        if cfg.paused:
+            return state.job("waiting") or {}
+
+        def go():
+            out = waiting.check(cfg, on_usage=state.record_usage)
+            out["drafts"] = draft_replies(cfg, out.pop("chases", []))
+            return out
+        return state.start_job("waiting", go)
 
     if run_schedules:
         threading.Thread(target=recurring_jobs, daemon=True, name="recurring-jobs").start()
@@ -386,7 +407,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         cfg = state.config()
         tasks = tasks_store().load()["tasks"]
         today = today_str()
-        active = [t for t in tasks if t["status"] in ("open", "in_progress", "blocked")]
+        moment = datetime.now(company_tz(cfg))
+        active = [t for t in tasks if t["status"] in ("open", "in_progress", "blocked") and not is_snoozed(t, moment)]
         week_end = (datetime.fromisoformat(today) + timedelta(days=7)).strftime("%Y-%m-%d")
         latest = None
         d = brief_dir()
@@ -444,7 +466,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
     def draft_replies(cfg, items: list[dict[str, Any]], on_event=None) -> int:
         """Write a reply draft for each new reply follow-up (at most 5 per run)."""
         n = 0
-        for it in [i for i in items if i["kind"] == "reply" and i.get("email")][:5]:
+        for it in [i for i in items if i["kind"] in ("reply", "chase") and i.get("email")][:5]:
             try:
                 d = write_draft(it, build_briefer(cfg, on_event=on_event or (lambda k, x: None)).send)
             except Exception:
@@ -685,9 +707,11 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     @app.get("/api/tasks")
     def tasks():
-        return {"today": today_str(), "tasks": tasks_store().load()["tasks"]}
+        moment = datetime.now(company_tz(state.config()))
+        return {"today": today_str(),
+                "tasks": [{**t, "snoozed": is_snoozed(t, moment)} for t in tasks_store().load()["tasks"]]}
 
-    TASK_FIELDS = ("title", "owner", "due", "notes", "project", "status")
+    TASK_FIELDS = ("title", "owner", "due", "notes", "project", "status", "snoozed_until")
 
     def clean_task(payload: dict) -> dict:
         out = {k: payload[k] for k in TASK_FIELDS if k in payload}
@@ -700,7 +724,15 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 bad("Due date must be a date.")
         if out.get("status") and out["status"] not in ("open", "in_progress", "blocked", "done", "cancelled"):
             bad("Unknown status.")
+        if "snoozed_until" in out:
+            out["snoozed_until"] = snooze_or_400(out["snoozed_until"])
         return out
+
+    def snooze_or_400(value: Any) -> str | None:
+        try:
+            return snooze_end(str(value or ""), company_tz(state.config()))
+        except ValueError as e:
+            bad(str(e))
 
     @app.post("/api/tasks")
     def create_task(payload: dict = Body(...)):
@@ -958,6 +990,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
     @app.post("/api/followups/{fid}")
     def close_followup(fid: str, payload: dict = Body(default={})):
         followup_or_404(fid)
+        if payload.get("action") == "snooze":
+            return followups.update(fid, snoozed_until=snooze_or_400(payload.get("until")))
         status = "dismissed" if payload.get("action") == "dismiss" else "done"
         return followups.close(fid, status)
 
@@ -999,9 +1033,59 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
     def redraft_followup(fid: str):
         it = followup_or_404(fid)
         if not it.get("email"):
-            bad("Only an email follow-up has a reply to draft.")
+            bad("Only an email follow-up has an email to draft.")
         cfg = state.config()
         return state.start_job("followup-draft", lambda: {"drafted": draft_replies(cfg, [it])})
+
+    # -- waiting on ------------------------------------------------------------
+
+    def waiting_or_404(wid: str) -> dict[str, Any]:
+        item = waiting.get(state.config(), wid)
+        if not item or item["status"] != "open":
+            bad("That's already been dealt with.", 404)
+        return item
+
+    @app.get("/api/waiting")
+    def list_waiting():
+        cfg = state.config()
+        moment = datetime.now(company_tz(cfg))
+        items = waiting.open_items(cfg, include_snoozed=True)
+        out = [{**i, "snoozed": is_snoozed(i, moment), "age": waiting.age(i.get("since"), moment)} for i in items]
+        return sorted(out, key=lambda i: (i["snoozed"], i.get("since") or ""))
+
+    @app.post("/api/waiting")
+    def add_waiting(payload: dict = Body(...)):
+        try:
+            item = waiting.add(state.config(), "manual", str(payload.get("who") or ""), str(payload.get("what") or ""),
+                               due=str(payload.get("due") or "") or None)
+        except ValueError as e:
+            bad(str(e))
+        person_audit("track_waiting", {"who": item["who"], "what": item["what"]})
+        return item
+
+    @app.post("/api/waiting/check")
+    def run_waiting_check():
+        return check_waiting()
+
+    @app.post("/api/waiting/{wid}")
+    def act_on_waiting(wid: str, payload: dict = Body(...)):
+        cfg = state.config()
+        item = waiting_or_404(wid)
+        action = payload.get("action")
+        if action == "snooze":
+            return waiting.update(cfg, wid, snoozed_until=snooze_or_400(payload.get("until")))
+        if action in ("resolve", "dismiss"):
+            person_audit("resolve_waiting", {"id": wid, "outcome": action})
+            return waiting.close(cfg, wid, "resolved" if action == "resolve" else "dismissed", "Closed by a person.")
+        if action == "chase":
+            f = waiting.add_chase(cfg, item) or next(
+                (x for x in followups.open(include_snoozed=True) if x.get("waiting_id") == wid), None)
+            if f and f.get("snoozed_until"):
+                f = followups.update(f["id"], snoozed_until=None)
+            if f and f.get("email") and not f.get("draft"):
+                state.start_job("followup-draft", lambda: {"drafted": draft_replies(cfg, [f])})
+            return f or {}
+        bad("Unknown action.")
 
     # -- settings --------------------------------------------------------------
 

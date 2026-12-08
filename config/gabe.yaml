@@ -144,6 +144,7 @@ briefing:
   days: [mon, tue, wed, thu, fri]
   email_to: [me]           # "me" = the connected Gmail mailbox; add other addresses as needed
   # output_dir: ../data/briefings
+  # chase_after_days: 3     # Waiting on: offer a chase after this many days without an answer
 
 # Gabe's team: the assistants Gabe can hand work to, and who they hand work to.
 # Edit it on the Agents screen in the Gabe app, or by hand. See config/team.yaml.

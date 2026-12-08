@@ -9,6 +9,10 @@ nothing worth telling the user ends with NOTHING_TO_REPORT and stays quiet.
 A job with `on_slack_message` also runs as soon as a Slack message arrives from someone else in
 the user's watched conversations (gabe/slack_watch.py), on top of its timetable.
 
+A job with `after_meetings` runs a few minutes after each meeting on the user's calendar ends
+(gabe/meetings.py), optionally only for meetings whose title contains `meetings_matching`. Such a
+job needs no timetable.
+
 Schedules live in data/schedules.json. Times are in the company timezone.
 """
 
@@ -78,8 +82,13 @@ def _days(days: list[str] | None) -> list[str]:
 
 
 def normalise(every_minutes: int | None, at: str | None, days: list[str] | None,
-              between: str | None) -> dict[str, Any]:
-    """Check a timetable and return it in stored form. Raises ValueError with a readable reason."""
+              between: str | None, event_only: bool = False) -> dict[str, Any]:
+    """Check a timetable and return it in stored form. Raises ValueError with a readable reason.
+    With `event_only`, no timetable is fine: the job only runs when its event happens."""
+    if event_only and every_minutes is None and not at:
+        if between:
+            raise ValueError("`between` only applies to every_minutes.")
+        return {"every_minutes": None, "at": None, "days": _days(days), "between": None}
     if (every_minutes is None) == (not at):
         raise ValueError("Give either every_minutes (repeat through the day) or at (once a day), not both.")
     if every_minutes is not None:
@@ -96,8 +105,15 @@ def normalise(every_minutes: int | None, at: str | None, days: list[str] | None,
     return {"every_minutes": None, "at": f"{_clock(at):%H:%M}", "days": _days(days), "between": None}
 
 
-def next_after(s: dict[str, Any], now: datetime) -> datetime:
-    """When schedule `s` next runs, strictly after `now` (tz-aware, company timezone)."""
+def has_timetable(s: dict[str, Any]) -> bool:
+    return bool(s.get("at") or s.get("every_minutes"))
+
+
+def next_after(s: dict[str, Any], now: datetime) -> datetime | None:
+    """When schedule `s` next runs, strictly after `now` (tz-aware, company timezone). None for a
+    job that only runs on an event."""
+    if not has_timetable(s):
+        return None
     tz = now.tzinfo
     days = s.get("days") or DAYS
     if s.get("at"):
@@ -122,8 +138,19 @@ def next_after(s: dict[str, Any], now: datetime) -> datetime:
     raise ValueError("This schedule never runs.")  # unreachable: days is never empty
 
 
+def _meetings_part(s: dict[str, Any]) -> str:
+    match = (s.get("meetings_matching") or "").strip()
+    return f"after each meeting with “{match}” in its title" if match else "after each meeting"
+
+
 def describe(s: dict[str, Any]) -> str:
-    """'every 30 minutes, 08:00-18:00, Mon-Fri' / 'at 09:00, every day'."""
+    """'every 30 minutes, 08:00-18:00, Mon-Fri' / 'at 09:00, every day' / 'after each meeting'."""
+    if not has_timetable(s):
+        parts = [_meetings_part(s)] if s.get("after_meetings") else []
+        if s.get("on_slack_message"):
+            parts.append("when a Slack message arrives")
+        out = " and ".join(parts) or "only when run by hand"
+        return out[:1].upper() + out[1:]
     days = s.get("days") or DAYS
     if days == DAYS:
         on = "every day"
@@ -139,7 +166,8 @@ def describe(s: dict[str, Any]) -> str:
     every = (f"every {n // 60} hours" if n % 60 == 0 and n > 60 else "every hour" if n == 60
              else f"every {n} minutes")
     out = ", ".join(x for x in (every, s.get("between"), on) if x)
-    return out + (", and when a Slack message arrives" if s.get("on_slack_message") else "")
+    out += ", and when a Slack message arrives" if s.get("on_slack_message") else ""
+    return out + (f", and {_meetings_part(s)}" if s.get("after_meetings") else "")
 
 
 def run_prompt(s: dict[str, Any], trigger: str = "") -> str:
@@ -151,6 +179,11 @@ def run_prompt(s: dict[str, Any], trigger: str = "") -> str:
 def on_slack(cfg: Config) -> list[dict[str, Any]]:
     """Active schedules that run when a Slack message arrives."""
     return [dict(s) for s in store(cfg).load()["schedules"] if s.get("on_slack_message") and not s.get("paused")]
+
+
+def on_meetings(cfg: Config) -> list[dict[str, Any]]:
+    """Active schedules that run after a meeting ends."""
+    return [dict(s) for s in store(cfg).load()["schedules"] if s.get("after_meetings") and not s.get("paused")]
 
 
 def is_quiet(answer: str) -> bool:
@@ -179,17 +212,20 @@ def _check_member(cfg: Config, member: str | None) -> str | None:
 
 def create(cfg: Config, name: str, instruction: str, every_minutes: int | None = None, at: str | None = None,
            days: list[str] | None = None, between: str | None = None, created_by: str = "",
-           member: str | None = None, on_slack_message: bool = False) -> dict[str, Any]:
+           member: str | None = None, on_slack_message: bool = False, after_meetings: bool = False,
+           meetings_matching: str | None = None) -> dict[str, Any]:
     if not instruction.strip():
         raise ValueError("Say what to do on each run.")
     member = _check_member(cfg, member)
-    timing = normalise(every_minutes, at, days, between)
+    timing = normalise(every_minutes, at, days, between, event_only=bool(after_meetings or on_slack_message))
     now = _now(cfg)
     s = {"id": uuid.uuid4().hex[:8], "name": (name.strip() or instruction.strip())[:60], "instruction": instruction.strip(),
          **timing, "paused": False, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
          "created_by": created_by, "last_run": None, "runs": 0, "session_id": None, "member": member,
-         "on_slack_message": bool(on_slack_message)}
-    s["next_run"] = next_after(s, now).isoformat(timespec="seconds")
+         "on_slack_message": bool(on_slack_message), "after_meetings": bool(after_meetings),
+         "meetings_matching": (meetings_matching or "").strip() or None}
+    nxt = next_after(s, now)
+    s["next_run"] = nxt.isoformat(timespec="seconds") if nxt else None
     store(cfg).update(lambda d: d["schedules"].append(s))
     return _public(s)
 
@@ -204,16 +240,22 @@ def update(cfg: Config, id: str, **changes: Any) -> dict[str, Any]:
         s = next((x for x in d["schedules"] if x["id"] == id), None)
         if s is None:
             raise KeyError(f"No schedule with id {id}.")
+        if changes.get("on_slack_message") is not None:
+            s["on_slack_message"] = bool(changes["on_slack_message"])
+        if changes.get("after_meetings") is not None:
+            s["after_meetings"] = bool(changes["after_meetings"])
+        if changes.get("meetings_matching") is not None:
+            s["meetings_matching"] = str(changes["meetings_matching"]).strip() or None
+        event_only = bool(s.get("after_meetings") or s.get("on_slack_message"))
         timing_keys = ("every_minutes", "at", "days", "between")
-        if any(changes.get(k) is not None for k in timing_keys):
+        if any(changes.get(k) is not None for k in timing_keys) or (not event_only and not has_timetable(s)):
             every, at = changes.get("every_minutes"), changes.get("at")
             if every is None and at is None:
                 every, at = s.get("every_minutes"), s.get("at")
             between = changes.get("between") if changes.get("between") is not None else (s.get("between") if every else None)
-            s.update(normalise(every, at, changes.get("days") or s.get("days"), between or None))
-            s["next_run"] = next_after(s, _now(cfg)).isoformat(timespec="seconds")
-        if changes.get("on_slack_message") is not None:
-            s["on_slack_message"] = bool(changes["on_slack_message"])
+            s.update(normalise(every, at, changes.get("days") or s.get("days"), between or None, event_only))
+            nxt = next_after(s, _now(cfg))
+            s["next_run"] = nxt.isoformat(timespec="seconds") if nxt else None
         for k in ("name", "instruction"):
             if changes.get(k):
                 s[k] = str(changes[k]).strip()
@@ -225,7 +267,8 @@ def update(cfg: Config, id: str, **changes: Any) -> dict[str, Any]:
             was = s.get("paused")
             s["paused"] = bool(changes["paused"])
             if was and not s["paused"]:  # resuming: no burst of catch-up for the paused time
-                s["next_run"] = next_after(s, _now(cfg)).isoformat(timespec="seconds")
+                nxt = next_after(s, _now(cfg))
+                s["next_run"] = nxt.isoformat(timespec="seconds") if nxt else None
         return _public(s)
 
     return store(cfg).update(upd)
@@ -250,10 +293,11 @@ def claim_due(cfg: Config, now: datetime | None = None) -> list[dict[str, Any]]:
     def upd(d):
         out = []
         for s in d["schedules"]:
-            if s.get("paused") or datetime.fromisoformat(s["next_run"]) > now:
+            if s.get("paused") or not s.get("next_run") or datetime.fromisoformat(s["next_run"]) > now:
                 continue
             s["last_run_due"] = s["next_run"]
-            s["next_run"] = next_after(s, now).isoformat(timespec="seconds")
+            nxt = next_after(s, now)
+            s["next_run"] = nxt.isoformat(timespec="seconds") if nxt else None
             out.append(dict(s))
         return out
 
@@ -291,6 +335,13 @@ _TIMING = {
                          "description": "Also run within seconds whenever someone sends a message in the user's "
                                         "watched Slack (DMs, group DMs, watched channels), on top of the timetable. "
                                         "Use it for anything that should respond to Slack straight away."},
+    "after_meetings": {"type": "boolean",
+                       "description": "Run a few minutes after each meeting on the user's calendar ends (meetings "
+                                      "with other people, not declined ones). The run is told which meeting it was. "
+                                      "Use it for after-meeting work: notes, action items, recaps. Needs no timetable."},
+    "meetings_matching": {"type": "string",
+                          "description": "With after_meetings: only meetings whose title contains this text "
+                                         "(e.g. 'Leadership'). Leave out for every meeting."},
 }
 
 
@@ -304,14 +355,17 @@ def schedule_tools(cfg: Config, created_by: str) -> list[Tool]:
 
     def schedule_job(name: str, instruction: str, every_minutes: int | None = None, at: str | None = None,
                      days: list[str] | None = None, between: str | None = None, assign_to: str | None = None,
-                     on_slack_message: bool = False):
+                     on_slack_message: bool = False, after_meetings: bool = False,
+                     meetings_matching: str | None = None):
         try:
             s = create(cfg, name, instruction, every_minutes, at, days, between, created_by=created_by,
-                       member=assign_to, on_slack_message=on_slack_message)
+                       member=assign_to, on_slack_message=on_slack_message, after_meetings=after_meetings,
+                       meetings_matching=meetings_matching)
         except ValueError as e:
             return f"Not scheduled: {e}"
         who = f" {team.get(s['member']).name} runs it." if s.get("member") else ""
-        return {**s, "note": f"Scheduled {s['when']} (company timezone). First run: {s['next_run']}.{who}"}
+        first = f" First run: {s['next_run']}." if s.get("next_run") else ""
+        return {**s, "note": f"Scheduled: {s['when']} (company timezone).{first}{who}"}
 
     def list_schedules():
         return list_all(cfg) or "No recurring jobs."
@@ -340,7 +394,9 @@ def schedule_tools(cfg: Config, created_by: str) -> list[Tool]:
                 "fresh without this conversation, so write `instruction` as a complete, standalone "
                 "request (what to do, what counts as worth reporting). Runs are quiet when there's "
                 "nothing to report. Times are in the company timezone. For work that should respond to Slack "
-                "as messages come in, set on_slack_message: it then runs within seconds of a new message. Runs while the Gabe app is open; "
+                "as messages come in, set on_slack_message: it then runs within seconds of a new message. For work after "
+                "meetings (notes, action items, recaps), set after_meetings; such a job needs no timetable. "
+                "Runs while the Gabe app is open; "
                 "a missed run happens once when it next opens."
             ),
             input_schema=schema(
