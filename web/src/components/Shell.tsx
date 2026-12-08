@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, MessageCircleQuestion, Monitor, Moon, MoreHorizontal, ShieldCheck, Sun, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api, type Approval, type Notice, type Overview } from "../api";
-import { AREAS, type Area } from "../lib/areas";
+import { AREAS, NAV, type Area } from "../lib/areas";
+import { AskBar } from "./AskBar";
+import { BrandMark } from "./BrandMark";
 
 type Theme = "system" | "light" | "dark";
 
-function useTheme(): [Theme, (t: Theme) => void] {
+export function useTheme(): [Theme, (t: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(() => {
     try {
       const t = localStorage.getItem("gabe-theme");
@@ -30,6 +32,19 @@ function useTheme(): [Theme, (t: Theme) => void] {
   return [theme, setTheme];
 }
 
+export function ThemeSwitch() {
+  const [theme, setTheme] = useTheme();
+  return (
+    <div className="segmented" role="group" aria-label="Colour theme">
+      {([["light", Sun, "Light"], ["system", Monitor, "Auto"], ["dark", Moon, "Dark"]] as const).map(([v, Icon, label]) => (
+        <button key={v} type="button" aria-pressed={theme === v} onClick={() => setTheme(v)}>
+          <Icon size={14} /> {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function useOverview() {
   return useQuery({ queryKey: ["overview"], queryFn: () => api.get<Overview>("/api/overview"), refetchInterval: 5000 });
 }
@@ -37,7 +52,8 @@ export function useOverview() {
 function NavItem({ id, onClick, short }: { id: Area; onClick?: () => void; short?: boolean }) {
   const a = AREAS.find((x) => x.id === id)!;
   const { data } = useOverview();
-  const count = id === "approvals" ? data?.approvals_pending : id === "tasks" ? data?.tasks.overdue : undefined;
+  // Today carries the Needs you count in the approvals pink; Tasks the overdue count.
+  const count = id === "today" ? data?.approvals_pending : id === "tasks" ? data?.tasks.overdue : undefined;
   const Icon = a.icon;
   return (
     <NavLink to={a.path} end={a.path === "/"} data-area={id} onClick={onClick}>
@@ -46,7 +62,7 @@ function NavItem({ id, onClick, short }: { id: Area; onClick?: () => void; short
       </span>
       <span>{short ? a.short : a.label}</span>
       {!!count && (
-        <span className="nav-count" aria-label={id === "approvals" ? `${count} waiting` : `${count} overdue`}>
+        <span className="nav-count" data-area={id === "today" ? "approvals" : undefined} aria-label={id === "today" ? `${count} waiting for you` : `${count} overdue`}>
           {count}
         </span>
       )}
@@ -87,7 +103,7 @@ function NeedsYouWatcher() {
         <strong>{q ? `${who} has a question` : `${who} needs your OK`}</strong>
         <div className="needs-banner-text">{q ? notice.args.question : notice.session_title}</div>
       </div>
-      <button className="btn btn-primary btn-sm" onClick={() => { setNotice(null); nav("/approvals"); }}>{q ? "Answer" : "Review"}</button>
+      <button className="btn btn-primary btn-sm" onClick={() => { setNotice(null); nav("/"); }}>{q ? "Answer" : "Review"}</button>
       <button className="btn btn-ghost btn-sm btn-icon" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={16} /></button>
     </div>
   );
@@ -131,10 +147,10 @@ function JobWatcher() {
   );
 }
 
-const PRIMARY: Area[] = ["ask", "today", "approvals", "tasks"];
+const PRIMARY: Area[] = ["today", "ask", "tasks", "activity"];
 
 export function Shell({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useTheme();
+  useTheme();  // applies the saved theme; the switch is in Settings
   const { data } = useOverview();
   const [more, setMore] = useState(false);
   const loc = useLocation();
@@ -148,25 +164,20 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className="rail" aria-label="Main">
         <div className="brand">
-          <div className="brand-name">{data?.assistant ?? "Gabe"}</div>
-          <div className="brand-co">{data?.company ?? "Your chief of staff"}</div>
-        </div>
-        <nav className="nav">
-          {AREAS.slice(0, 4).map((a) => <NavItem key={a.id} id={a.id} />)}
-          <div className="nav-sep" />
-          {AREAS.slice(4, 7).map((a) => <NavItem key={a.id} id={a.id} />)}
-          <div className="nav-sep" />
-          <NavItem id="settings" />
-        </nav>
-        <div className="rail-foot">
-          <div className="theme-switch" role="group" aria-label="Colour theme">
-            {([["light", Sun, "Light"], ["system", Monitor, "Auto"], ["dark", Moon, "Dark"]] as const).map(([v, Icon, label]) => (
-              <button key={v} aria-pressed={theme === v} onClick={() => setTheme(v)} title={`${label} theme`}>
-                <Icon size={14} /> {label}
-              </button>
-            ))}
+          <BrandMark />
+          <div className="brand-text">
+            <div className="brand-name">{data?.assistant ?? "Gabe"}</div>
+            <div className="brand-co">{data?.company ?? "Your chief of staff"}</div>
           </div>
         </div>
+        <nav className="nav">
+          {NAV.map((a, i) => (
+            <Fragment key={a.id}>
+              {i > 0 && NAV[i - 1].group !== a.group && <div className="nav-sep" />}
+              <NavItem id={a.id} />
+            </Fragment>
+          ))}
+        </nav>
       </aside>
 
       <main className="main">
@@ -174,6 +185,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <NeedsYouWatcher />
           <JobWatcher />
         </div>
+        {!loc.pathname.startsWith("/ask") && <AskBar />}
         <div className="page">{children}</div>
       </main>
 
@@ -188,18 +200,11 @@ export function Shell({ children }: { children: ReactNode }) {
       </nav>
       {more && (
         <>
-          <div className="sheet-backdrop" style={{ zIndex: 35 }} onClick={() => setMore(false)} />
+          <div className="sheet-backdrop over-sheet" onClick={() => setMore(false)} />
           <div className="more-sheet">
             <nav className="nav">
-              {AREAS.slice(4).map((a) => <NavItem key={a.id} id={a.id} />)}
+              {NAV.filter((a) => !PRIMARY.includes(a.id)).map((a) => <NavItem key={a.id} id={a.id} />)}
             </nav>
-            <div className="theme-switch" role="group" aria-label="Colour theme" style={{ marginTop: 8 }}>
-              {([["light", Sun, "Light"], ["system", Monitor, "Auto"], ["dark", Moon, "Dark"]] as const).map(([v, Icon, label]) => (
-                <button key={v} aria-pressed={theme === v} onClick={() => setTheme(v)}>
-                  <Icon size={14} /> {label}
-                </button>
-              ))}
-            </div>
           </div>
         </>
       )}

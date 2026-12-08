@@ -8,25 +8,55 @@ an approval policy that each company sets.
 It's built to fit into any company's existing processes. Everything company-specific
 lives in configuration, playbooks and pluggable integrations, not in the core.
 
-> **Status:** early scaffold (v0.1). Runs today on the Anthropic API (Claude Opus 5.5).
+> **Status:** early scaffold (v0.2). Runs today on the Anthropic API (Claude Opus 5.5).
 > The goal is to run fully on-prem on GLM 5.3 served from a local GPU box. The provider
 > layer is already in place for that.
 
-## Install on a Mac
+## Install
 
-Paste this into Terminal:
+Download from **https://kilo27.github.io/gabe/**. The page picks Mac or Windows.
+
+- **Mac** (Apple silicon, macOS 12 or later): open `Gabe.dmg` and drag Gabe to Applications.
+  Gabe isn't notarised by Apple yet, so macOS blocks it the first time. Go to System Settings →
+  Privacy & Security and choose **Open Anyway**. Updates don't ask again.
+- **Windows** (10 or 11, 64-bit): run `GabeSetup.exe`. It installs for you only, so no admin
+  rights are needed, and it adds Microsoft Edge WebView2 if the PC doesn't have it. The installer
+  isn't code signed yet, so SmartScreen may ask once: **More info** → **Run anyway**.
+
+On first open, Gabe asks for an [Anthropic API key](https://console.anthropic.com/settings/keys).
+After that:
+
+- It opens when you sign in. Turn that off in Settings → Advanced.
+- It keeps itself up to date from the stable releases.
+
+Direct links to the latest release:
+
+- [Gabe.dmg](https://github.com/Kilo27/gabe/releases/latest/download/Gabe.dmg)
+- [GabeSetup.exe](https://github.com/Kilo27/gabe/releases/latest/download/GabeSetup.exe)
+
+On a Mac you can also install from Terminal. macOS doesn't ask to Open Anyway this way, and it
+works without admin rights: it uses `~/Applications` on a standard account.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kilo27/gabe/main/install.sh | sh
 ```
 
-It downloads the latest build, puts Gabe in Applications and opens it. Nothing else to install;
-Gabe keeps itself up to date after that. Needs an Apple silicon Mac (M1 or later). No admin
-rights needed: on a standard account it goes in your own Applications folder (`~/Applications`).
+**Where things are kept:**
 
-Or download **Gabe.dmg** from the [mac-latest release](https://github.com/Kilo27/gabe/releases/tag/mac-latest)
-and drag Gabe to Applications. Until builds are notarized (see below), macOS blocks the first
-open: System Settings → Privacy & Security → **Open Anyway**. The Terminal command avoids that.
+| | Mac | Windows |
+|---|---|---|
+| Settings and data | `~/Library/Application Support/Gabe/` | `%APPDATA%\Gabe\` |
+| Keys | the Keychain | Credential Manager |
+| Logs | `data/logs/` (Settings → Advanced → Logs) | `data/logs/` (Settings → Advanced → Logs) |
+
+**To uninstall:**
+
+- **Mac:** quit Gabe and move it to the Bin. Delete `~/Library/LaunchAgents/app.gabe.desktop.plist`
+  so it doesn't try to open at sign-in.
+- **Windows:** Settings → Apps → Gabe → Uninstall.
+- Either way, your data stays in the folder above until you delete it.
+
+Releases, update channels and signing: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Quick start (from source)
 
@@ -56,35 +86,32 @@ packaging/macos/build.sh        # → dist/macos/Gabe.app, Gabe.dmg, Gabe-mac.zi
 gabe app                        # run it from source instead
 ```
 
-The **Mac app** GitHub Actions workflow builds it on every PR and push to `main`; pushes to `main`
-replace the files on the `mac-latest` release, which the installer and installed copies download.
-Optional repo secrets:
-
-- `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD`: the signing identity. Run
-  `packaging/macos/upload_signing_cert.sh` once to use your "Gabe Local Signing" certificate, so
-  every build has the same signature and updates keep Gabe's Keychain and notification
-  permissions. Without it builds are ad-hoc signed and macOS asks again after each update.
-- A Developer ID certificate in those secrets plus `APPLE_ID`, `APPLE_TEAM_ID` and
-  `APPLE_APP_PASSWORD` (an app-specific password): builds are notarized and the .dmg opens with
-  no warning.
-- `GOOGLE_OAUTH_CLIENT_JSON`: Sign in with Google.
+GitHub Actions builds both apps on every PR (**Mac app**, **Windows app**). The **Release**
+workflow builds and publishes them on every push to `main` (beta) and on `v*` tags (stable); see
+[docs/RELEASING.md](docs/RELEASING.md).
 
 Windows: `packaging\windows\build.ps1` on a Windows PC (needs Python, Node, Inno Setup 6) gives
 `dist\windows\GabeSetup.exe` (installs per user, no admin) and the app folder
-`dist\windows\Gabe\Gabe.exe`. It can't be built on a Mac: the **Windows app** GitHub Actions
-workflow builds it on every PR and push to `main`, and attaches `GabeSetup.exe` to a release for
-`v*` tags. Add a `GOOGLE_OAUTH_CLIENT_JSON` repo secret to include Sign in with Google. Settings
-live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
+`dist\windows\Gabe\Gabe.exe`. It can't be built on a Mac.
+
+Mac builds (`packaging/macos/build.sh`):
 
 - The build quits a running Gabe and replaces `/Applications/Gabe.app`, so it survives the
   checkout being deleted. `INSTALL=0` skips that; `INSTALL_DIR=~/Applications` installs there.
-- Settings and data live in `~/Library/Application Support/Gabe/` (`config/`, `data/`); the
-  first launch copies a starter config there. `GABE_HOME` overrides the location.
-- The Anthropic API key is entered in Settings → AI model and kept in the macOS Keychain.
-- Gmail: Settings → Email → Choose file… (the Google OAuth client JSON), then Connect Gmail.
-- Google Calendar: Settings → Calendar → Sign in with Google. Today shows the day's meetings.
+- The version comes from git tags (`packaging/version.py`); `GABE_VERSION=0.2.0` overrides it.
+
+The desktop app:
+
+- The first launch copies a starter config into the data folder. `GABE_HOME` overrides where
+  that folder is.
+- The welcome screen takes the Anthropic API key. Later it's changed in Settings → Advanced, and
+  it's kept in the Keychain or Credential Manager.
+- Only one copy runs at a time. Opening Gabe again brings the open window forward.
+- Gmail: Settings → Connections → Email → Sign in with Google.
+- Google Calendar: Settings → Connections → Calendar → Sign in with Google. Today shows the day's meetings.
 - The daily brief is written on schedule while the app is open. If it was missed (the app
-  was closed or crashed at brief time), it's written when the app next starts.
+  was closed or crashed at brief time), it's written when the app next starts, except on the
+  day Gabe was set up.
 - Work cut off by a restart or crash is picked up again on start. Gabe gets the original
   request and the steps already done, so it doesn't repeat them. A job that keeps taking the
   app down is stopped after two retries. Approvals and questions left unanswered are asked again.
@@ -95,41 +122,65 @@ live in `%APPDATA%\Gabe\`, the API key in Windows Credential Manager.
   overdue tasks") and it sets one up. Each run happens in its own conversation with a fresh
   memory, under the same approvals as anything else, and stays quiet when there's nothing to
   report. They run while the app is open (a missed run happens once on the next start) and are
-  listed on the Tasks screen, where you can run, pause or delete them.
+  listed on the Tasks screen, where you can run, pause or delete them. A job can belong to a
+  bot as a standing duty ("have Inbox triage sort my email every hour"): that bot runs it on
+  its own, under its own freedom level.
+- Your Slack: Settings → Connections → Slack. Gabe reads your DMs, group DMs and the channels you pick,
+  turns what people ask of you (and what you promise) into tasks with a link back, and adds a
+  Slack section to the daily brief. Bots can read Slack and, with your OK, reply as you. The
+  people you list can also DM or @mention Gabe in Slack and get the answer there (Gabe's own
+  Slack app, separate from the FAQ bot's). See
+  [docs/SLACK.md](docs/SLACK.md).
 - When Gabe or a bot asks you something (`ask_user`) or needs an approval, you get a macOS
   notification (click it to answer), a Dock badge with the count, and a banner in the app.
   The run waits for your answer. The first time, macOS asks to allow Gabe's notifications.
-- After installing a new build, macOS may ask once to let Gabe read its key from the
-  Keychain ("Always Allow"). The window opens regardless; Gabe can't reach the AI until then.
-- Run `packaging/macos/make_signing_cert.sh` once: it creates a local "Gabe Local Signing"
-  certificate that the build then uses, so every build has the same signature and macOS keeps
-  Gabe's notification and Keychain permissions. Other Macs still need a Developer ID
-  (`SIGN_ID`) and a notarized .dmg.
+- When Gabe's signature changes (an ad-hoc build, or the first build signed a new way), macOS
+  asks once to let Gabe read its key from the Keychain ("Always Allow"). The window opens
+  regardless; Gabe can't reach the AI until then.
+- For local builds, run `packaging/macos/make_signing_cert.sh` once. It creates a "Gabe Local
+  Signing" certificate that the build then uses, so every build has the same signature and macOS
+  keeps Gabe's notification and Keychain permissions. CI signs release builds with the same
+  certificate, from the `MACOS_CERT_P12` secret ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ### Updates
 
-Each copy of Gabe keeps itself up to date from this repository's `main` branch (Settings →
-Updates, or `gabe update` in a checkout). It checks every hour and, by default, installs as soon
-as nothing is running; "Ask first" waits for **Update now**.
+Each copy of Gabe keeps itself up to date from this repository's releases (Settings → Advanced,
+or `gabe update` in a checkout). It checks every hour and, by default, installs as soon as
+nothing is running. "Ask first" waits for **Update now**.
 
-- **Mac:** downloads `Gabe-mac.zip` from the `mac-latest` release, swaps it in where the app is
-  and reopens it. No token or build tools needed.
-- **Windows:** installs `GabeSetup.exe` from the newest successful **Windows app** build of
-  `main`, silently, then reopens Gabe.
-- **Checkout:** `git pull --ff-only` and `pip install -e .`; restart Gabe yourself.
-- **Windows** needs a GitHub token (GitHub only serves workflow files to signed-in users): a
-  fine-grained token with **Contents: read** and **Actions: read**, pasted into Settings →
-  Updates (kept in the keychain). `GITHUB_TOKEN`/`GH_TOKEN` or a `gh auth login` also work.
-- Builds record their commit in `gabe/_build.py`; that's what's compared with GitHub. A build
-  that's ahead of `main` (a feature branch) isn't replaced. `updates:` in `gabe.yaml` sets
-  `repo`, `branch`, `auto` and `check_every_hours`. The install log is
-  `data/updates/update.log`.
+There are two channels:
 
-Home is **Agents**: a live map of who hands work to whom, each agent's actions today on a
-timeline, and controls per agent (give it a job, pause/resume, set what it may do, approve
-its requests). "Request an agent" has Gabe propose a new specialist for a role; you edit and
-approve it before it's added. Other screens: Today, Approvals, Tasks, Inbox, Notes, Activity,
-Settings.
+- **Stable** is the default. It gets the newest `v*` release.
+- **Beta** gets every push to `main`. Switching back to Stable never downgrades: a copy stays
+  where it is until a stable release is newer.
+
+How each kind of install updates:
+
+- **Mac:** downloads `Gabe-mac.zip`, checks its sha256 against the release, swaps it in where the
+  app is and reopens it. A copy signed with a Developer ID only takes builds from the same team,
+  and only notarised ones.
+- **Windows:** downloads `GabeSetup.exe`, checks its sha256, installs it silently and reopens
+  Gabe.
+- **Checkout:** `git pull --ff-only` and `pip install -e .`, then restart Gabe yourself.
+
+No GitHub token is needed. Release files come from github.com, and the API is only asked which
+commits are new.
+
+Details:
+
+- Builds record their commit, version and channel in `gabe/_build.py`. The commit is what's
+  compared with the release.
+- A build that's ahead of its channel (a feature branch, or beta on Stable) isn't replaced.
+- `updates:` in `gabe.yaml` sets `repo`, `channel`, `branch` (checkouts), `auto` and
+  `check_every_hours`.
+- The install log is `data/updates/update.log`.
+
+The app has six screens: **Today** (what needs you, decided in place; the brief, calendar and
+email), **Ask Gabe**, **Tasks**, **Activity** (what each agent did, with a timeline per agent),
+**Agents** (a live map of who hands work to whom and controls per agent: pause/resume, set
+what it may do, approve its requests) and **Settings**. The ask bar at the top of every page
+sends a question to Gabe or a job to any agent. "Request an agent" has Gabe propose a new
+specialist for a role; you edit and approve it before it's added.
 
 For UI work: `gabe web --no-open` and `cd web && npm run dev` (proxies `/api`), against the
 repo's `config/gabe.yaml`. Settings edits that file in place and keeps the original as
@@ -144,7 +195,7 @@ repo's `config/gabe.yaml`. Settings edits that file in place and keeps the origi
 | Integrations | `integrations:` | Which systems Gabe can touch; custom ones load by module path |
 | Policy | `policy:` | What runs unattended, what needs a human, what's blocked |
 | Team | `team_file:` (`config/team.yaml`) | A hierarchy of assistants under Gabe, each with a job, skills and freedom level. Edited on the Agents screen |
-| Model | `provider:` | Anthropic API now; local OpenAI-compatible server (GLM) later |
+| Models | `provider:`, `providers:` | Several providers at once (Anthropic, any OpenAI-compatible API, a local GLM server). Gabe's model and each tier (haiku / sonnet / opus) can be on any of them, so each kind of work goes to the model that suits it. Settings → Advanced |
 
 ### Writing an integration
 
@@ -187,7 +238,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 - `core`: current time in the company timezone
 - `memory`: remember / recall / forget durable notes
 - `tasks`: create, list and update tasks with owners and due dates
-- `email`: Gmail / Google Workspace, one or more mailboxes (`settings.accounts`; add them in the web app) (`search_email`, `read_email`, `draft_email`,
+- `email`: Gmail / Google Workspace, one or more mailboxes (`settings.accounts`; add them in the web app) (`search_email`, `read_email`, `open_email_link`, `draft_email`,
   `send_email`, `mark_email_read`), or an `outbox` backend that saves outgoing mail to disk without delivering it. See [docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md).
 - `calendar`: Google Calendar, or a `local` practice calendar where nobody is invited
   (`list_events`, `find_free_time`, `block_time`, `create_event`, `update_event`,
@@ -231,7 +282,8 @@ Plug in existing MCP servers (Notion, Linear, Slack...) with
   stderr goes to `data/mcp/logs/<server>.log`.
 - Gabe.app launches stdio servers with a minimal PATH: use an absolute `command`, or set
   `PATH` in `env` (e.g. `/opt/homebrew/bin:/usr/bin:/bin` for `npx`).
-- Remote servers take bearer headers only; OAuth sign-in isn't supported yet.
+- Remote servers take bearer headers, or `auth: oauth` for servers that need a browser
+  sign-in (Granola): sign in once from Settings → Connections.
 
 ## Changing your Gabe with Claude Code
 
@@ -242,7 +294,7 @@ and your own integrations as Python files in `integrations/` (listed by name und
 request, so edits apply at once. Gabe writes a `CLAUDE.md` there explaining the format to
 Claude Code (your own notes go in `CLAUDE.local.md`).
 
-- **Settings → Customize → Open in Claude Code** opens Terminal running `claude` in that
+- **Settings → Advanced → Open in Claude Code** opens Terminal running `claude` in that
   folder. Ask for what you want ("connect our Linear", "add a bot that chases invoices").
 - **Ask Gabe**: with the `claude_code` integration, Gabe has a `change_gabe` action that
   hands the request to Claude Code. Every request needs a person's OK. Claude Code runs
@@ -330,7 +382,8 @@ Controls, and how they combine:
 |---|---|
 | Working / Paused | A paused member, and everyone under them, gets no work. |
 | Skills | The tools a member may use. Skills from a connection that isn't set up are skipped and flagged on the page. |
-| Freedom level | `look_only` (can't change or send anything), `ask_first` (asks before any change), `standard` (asks before contacting anyone outside), `trusted` (company rules only). It can only make a member **more** careful than `policy:`, never less. |
+| Freedom level | `look_only` (can't change or send anything), `ask_first` (asks before any change), `standard` (asks before contacting anyone outside), `trusted` (shown as Company rules: no extra checks). It can only make a member **more** careful than `policy:`, never less. |
+| Rules | Per action, `ask` or `deny` on top of the freedom level (`rules:` in the team file, "Ask me before it" on the agent sheet). Stricter only. |
 | Model | `haiku`, `sonnet` or `opus`, mapped to model ids by `provider.tiers` (Claude 5.5 models by default). Left out (Default), its manager picks one for each job. |
 | Reports to | Only a member's manager can hand it work. Loops and chains deeper than 4 are refused. |
 

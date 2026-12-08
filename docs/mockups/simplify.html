@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simpler Gabe</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Manrope:wght@800&display=swap">
+<style>
+/* Proposal page: one reading column. Mockups are 1200x760 frames scaled to the column. */
+:root {
+  --bg: #ffffff;
+  --ink: #1b2533;
+  --ink-2: #545f6e;
+  --ink-3: #697382;
+  --line: #e4e7eb;
+  --line-strong: #c9ced5;
+  --raised: #f6f7f9;
+  --accent: #1d5bd0;
+  --stage-bg: #eef0f3;
+  /* Gabe's area hues, unchanged */
+  --today: #ffc81a; --ask: #4d8dff; --approvals: #ff4fa3; --tasks: #2fd36b; --inbox: #16c7e8;
+  --notes: #a983ff; --activity: #ff8a2b; --settings: #b6e43a; --danger: #ff5a4e; --on-fill: #111214;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15181d; --ink: #e9ecf0; --ink-2: #aab2bd; --ink-3: #8d96a2; --line: #2a3038; --line-strong: #3e4651;
+    --raised: #1c2027; --accent: #7eaaff; --stage-bg: #0f1215;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15181d; --ink: #e9ecf0; --ink-2: #aab2bd; --ink-3: #8d96a2; --line: #2a3038; --line-strong: #3e4651;
+  --raised: #1c2027; --accent: #7eaaff; --stage-bg: #0f1215;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--ui); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+::selection { background: color-mix(in oklab, var(--ask) 30%, transparent); }
+:focus-visible { outline: 2px solid var(--ask); outline-offset: 2px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+
+.wrap { max-width: 1040px; margin: 0 auto; padding: 48px 16px 96px; }
+header.top h1 { font-size: clamp(30px, 4.4vw, 44px); font-weight: 600; letter-spacing: -0.025em; line-height: 1.1; margin: 0; padding-bottom: 16px; border-bottom: 2px solid var(--ink); text-wrap: balance; }
+header.top p { margin: 16px 0 0; max-width: 64ch; color: var(--ink-2); font-size: 17px; }
+header.top .meta { font: 13px var(--mono); color: var(--ink-3); margin-top: 12px; }
+
+section { margin-top: 72px; }
+h2 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 6px; text-wrap: balance; }
+h2 + .lede { margin: 0 0 24px; color: var(--ink-2); max-width: 68ch; }
+h3 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 2px solid var(--line-strong); color: var(--ink-2); }
+p { max-width: 70ch; }
+code { font: 12.5px var(--mono); background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+
+.keep { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 20px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; font-size: 14.5px; }
+.keep b { font-weight: 600; }
+.keep span { color: var(--ink-2); }
+
+/* Findings */
+.findings { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.findings li { display: grid; grid-template-columns: 220px 1fr; gap: 6px 24px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.findings strong { font-weight: 600; }
+.findings span { color: var(--ink-2); }
+@media (max-width: 720px) { .findings li { grid-template-columns: 1fr; } }
+
+/* Nav before / after */
+.navcmp { display: grid; grid-template-columns: 1fr auto 1fr; gap: 24px; align-items: start; }
+.navcol h4 { margin: 0 0 10px; font: 500 13px var(--mono); color: var(--ink-3); }
+.navcol ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.navcol li { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-weight: 500; }
+.navcol li:last-child { border-bottom: 0; }
+.navcol li.sep { padding: 0; height: 6px; background: var(--raised); }
+.navcol li.gone { color: var(--ink-3); font-weight: 400; }
+.navcol li em { margin-left: auto; font-style: normal; font-size: 12.5px; color: var(--ink-3); text-align: right; }
+.sw { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.arrow { align-self: center; color: var(--ink-3); }
+.arrow svg { width: 28px; height: 28px; }
+@media (max-width: 720px) { .navcmp { grid-template-columns: 1fr; } .arrow { transform: rotate(90deg); justify-self: center; } }
+
+/* Move table */
+.moves { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.moves th { text-align: left; font: 600 12px var(--ui); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); padding: 8px 12px 8px 0; border-bottom: 2px solid var(--ink); }
+.moves td { padding: 11px 12px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.moves td:first-child { font-weight: 600; white-space: nowrap; width: 120px; }
+.moves td:nth-child(2) { white-space: nowrap; width: 200px; }
+.moves .sw { display: inline-block; vertical-align: -2px; margin-right: 8px; width: 12px; height: 12px; }
+@media (max-width: 720px) {
+  .moves, .moves tbody, .moves tr, .moves td { display: block; width: auto !important; }
+  .moves thead { display: none; }
+  .moves tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .moves td { border: 0; padding: 2px 0; white-space: normal !important; }
+  .moves td:nth-child(2) { color: var(--accent); font-weight: 500; }
+}
+
+/* Mockup stage */
+figure { margin: 24px 0 0; }
+.stage { position: relative; width: 100%; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--stage-bg); box-shadow: 0 2px 4px rgb(0 0 0 / .04), 0 18px 44px rgb(0 0 0 / .09); height: calc(760px * var(--s, .8)); }
+.frame { position: absolute; top: 0; left: 0; width: 1200px; height: 760px; transform-origin: 0 0; transform: scale(var(--s, .8)); }
+figcaption { margin-top: 14px; color: var(--ink-2); font-size: 14px; max-width: 72ch; }
+figcaption b { color: var(--ink); font-weight: 600; }
+
+/* Process changes */
+.proc { list-style: none; margin: 0; padding: 0; }
+.proc > li { padding: 22px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; }
+.proc > li:first-child { border-top: 1px solid var(--line); }
+.proc h4 { grid-column: 1 / -1; margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+.proc .was, .proc .now { font-size: 14.5px; }
+.proc .was b, .proc .now b { display: block; font: 500 12px var(--mono); color: var(--ink-3); margin-bottom: 2px; }
+.proc .now b { color: var(--accent); }
+.proc .was { color: var(--ink-2); }
+@media (max-width: 720px) { .proc > li { grid-template-columns: 1fr; } }
+
+/* Freedom mapping table */
+.fmap { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+.fmap th, .fmap td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.fmap th { font: 600 12px var(--ui); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); border-bottom: 2px solid var(--ink); }
+.fmap td:first-child { font-weight: 600; white-space: nowrap; }
+.fmap td { color: var(--ink-2); }
+.fmap-wrap { overflow-x: auto; }
+
+/* Phases */
+.phases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.phases > div { padding: 18px 20px 20px; }
+.phases > div + div { border-left: 1px solid var(--line); }
+.phases h4 { margin: 0; font-size: 16px; font-weight: 600; }
+.phases .sub { font: 12.5px var(--mono); color: var(--ink-3); margin: 2px 0 12px; }
+.phases ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.phases li + li { margin-top: 6px; }
+@media (max-width: 820px) { .phases { grid-template-columns: 1fr; } .phases > div + div { border-left: 0; border-top: 1px solid var(--line); } }
+
+.asks { list-style: none; padding: 0; margin: 0; }
+.asks li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.asks li:first-child { border-top: 1px solid var(--line); }
+.asks strong { display: block; }
+.asks span { color: var(--ink-2); font-size: 14.5px; }
+
+/* ===== Mockup app styles (light app theme, Gabe's ledger look) ===== */
+.m { --m-ink: #1b2533; --m-ink-2: #545f6e; --m-ink-3: #697382; --m-line: #e4e7eb; --m-line-2: #c9ced5; --m-sunken: #f3f4f6;
+  --today-ink: #7d5c00; --ask-ink: #1d5bd0; --approvals-ink: #b8186a; --tasks-ink: #127a38; --inbox-ink: #0a6d82; --notes-ink: #6539d0;
+  --activity-ink: #a84b00; --settings-ink: #4b6b06; --danger-ink: #b4231a;
+  position: absolute; inset: 0; display: flex; background: #fff; color: var(--m-ink); font: 14.5px/1.5 var(--ui); color-scheme: light; }
+.m [data-a="today"] { --hue: var(--today); --hue-ink: var(--today-ink); }
+.m [data-a="ask"] { --hue: var(--ask); --hue-ink: var(--ask-ink); }
+.m [data-a="approvals"] { --hue: var(--approvals); --hue-ink: var(--approvals-ink); }
+.m [data-a="tasks"] { --hue: var(--tasks); --hue-ink: var(--tasks-ink); }
+.m [data-a="inbox"] { --hue: var(--inbox); --hue-ink: var(--inbox-ink); }
+.m [data-a="notes"] { --hue: var(--notes); --hue-ink: var(--notes-ink); }
+.m [data-a="activity"] { --hue: var(--activity); --hue-ink: var(--activity-ink); }
+.m [data-a="settings"] { --hue: var(--settings); --hue-ink: var(--settings-ink); }
+.m [data-a="danger"] { --hue: var(--danger); --hue-ink: var(--danger-ink); }
+.m [data-a="agents"] { --hue: #1b2533; --hue-ink: #1b2533; }
+.m [data-a="neutral"] { --hue: #d5d9df; --hue-ink: #545f6e; }
+.m svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.m-rail { width: 208px; flex: none; border-right: 1px solid var(--m-line); display: flex; flex-direction: column; padding: 16px 10px; }
+.m-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 16px; }
+.m-brand svg { width: 28px; height: 28px; stroke: none; border-radius: 7px; box-shadow: 0 0 0 1px var(--m-line); }
+.m-brand b { display: block; font: 800 17px/1.1 "Manrope", var(--ui); letter-spacing: -0.03em; }
+.m-brand small { color: var(--m-ink-3); font-size: 12px; }
+.m-nav { display: flex; flex-direction: column; gap: 2px; }
+.m-nav a { display: flex; align-items: center; gap: 11px; padding: 6px 10px; border-radius: 5px; color: var(--m-ink); text-decoration: none; font-weight: 500; font-size: 14.5px; }
+.m-tile { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 5px; background: var(--hue); color: var(--on-fill); flex: none; }
+.m-tile svg { width: 15px; height: 15px; }
+.m-nav a.on { background: var(--hue); color: var(--on-fill); font-weight: 600; }
+.m-nav a.on .m-tile { background: rgb(0 0 0 / .12); }
+.m-nav a[data-a="agents"] .m-tile { color: #fff; }
+.m-nav a.on[data-a="agents"] { color: #fff; }
+.m-nav a.on[data-a="agents"] .m-tile { background: rgb(255 255 255 / .16); }
+.m-count { margin-left: auto; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 5px; display: grid; place-items: center; font: 500 12px/1 var(--mono); background: var(--approvals); color: var(--on-fill); }
+.m-sep { height: 1px; background: var(--m-line); margin: 8px 10px; }
+.m-grow { flex: 1; }
+.m-main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+
+.m-bar { display: flex; align-items: center; gap: 10px; margin: 16px 28px 0; padding: 6px 8px 6px 6px; border: 1px solid var(--m-line-2); border-radius: 8px; color: var(--m-ink-3); }
+.m-to { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 5px; background: var(--m-sunken); color: var(--m-ink); font-weight: 500; font-size: 13.5px; }
+.m-to .d { width: 10px; height: 10px; border-radius: 3px; background: var(--hue); }
+.m-to svg { width: 13px; height: 13px; color: var(--m-ink-3); }
+.m-kbd { margin-left: auto; font: 12px var(--mono); border: 1px solid var(--m-line); border-radius: 5px; padding: 2px 6px; color: var(--m-ink-3); }
+.m-page { padding: 18px 28px 0; flex: 1; min-height: 0; }
+.m-ph { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 2px solid var(--m-ink); margin-bottom: 18px; }
+.m-ph .m-tile { width: 34px; height: 34px; border-radius: 8px; }
+.m-ph .m-tile svg { width: 18px; height: 18px; }
+.m-ph[data-a="agents"] .m-tile { color: #fff; }
+.m-ph h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+.m-ph small { color: var(--m-ink-3); font-size: 13px; display: block; }
+.m-ph .r { margin-left: auto; }
+
+.m-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; }
+.m-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding-bottom: 7px; border-bottom: 2px solid var(--hue, var(--m-line-2)); margin-bottom: 10px; }
+.m-head .m-count { margin-left: 0; text-transform: none; letter-spacing: 0; }
+.m-head .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--m-ink-3); font-size: 13px; }
+.m-card { border: 1px solid var(--m-line-2); border-radius: 8px; outline: 2px solid var(--approvals); outline-offset: -1px; }
+.m-card-h { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px 0; }
+.m-card-h .m-tile { width: 30px; height: 30px; }
+.m-card-h b { font-size: 16px; font-weight: 600; display: block; }
+.m-card-h small { display: block; color: var(--m-ink-3); font-size: 13px; margin-top: 1px; }
+.m-who { display: inline-flex; align-items: center; gap: 5px; }
+.m-who i { width: 8px; height: 8px; border-radius: 99px; background: var(--hue); display: inline-block; }
+.m-letter { margin: 12px 16px 0; padding: 12px 14px; background: var(--m-sunken); border-radius: 6px; font-size: 14px; }
+.m-letter .s { font-weight: 600; margin-bottom: 6px; }
+.m-letter p { margin: 0 0 6px; }
+.m-why { margin: 10px 16px 0; font-size: 13.5px; color: var(--m-ink-2); }
+.m-actions { display: flex; gap: 8px; padding: 14px 16px; justify-content: flex-end; align-items: center; }
+.m-actions .l { margin-right: auto; font-size: 13px; color: var(--m-ink-3); }
+.m-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--m-line-2); background: #fff; color: var(--m-ink); border-radius: 5px; padding: 7px 14px; font: 500 14px var(--ui); white-space: nowrap; }
+.m-btn.go { background: var(--tasks); border-color: transparent; color: var(--on-fill); font-weight: 600; }
+.m-btn.pri { background: var(--hue); border-color: transparent; color: var(--on-fill); font-weight: 600; }
+.m-btn.ink { background: #1b2533; border-color: transparent; color: #fff; font-weight: 600; }
+.m-btn.sm { padding: 4px 10px; font-size: 13px; }
+.m-btn.ghost { border-color: transparent; color: var(--ask-ink); }
+.m-btn.icon { padding: 4px 6px; }
+.m-row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--m-line); }
+.m-row .t { flex: 1; min-width: 0; }
+.m-row .t small { display: block; color: var(--m-ink-3); font-size: 12.5px; }
+.m-row .m-tile { width: 24px; height: 24px; }
+.m-row .m-tile svg { width: 14px; height: 14px; }
+.m-time { font: 13px var(--mono); color: var(--m-ink-3); width: 46px; flex: none; }
+.m-past { color: var(--m-ink-3); }
+.m-box { width: 16px; height: 16px; border: 1.5px solid var(--m-line-2); border-radius: 4px; flex: none; }
+.m-late { color: var(--danger-ink); font-size: 12.5px; font-weight: 500; }
+.m-side > div + div { margin-top: 20px; }
+.m-brief { font-size: 13.5px; color: var(--m-ink-2); margin: 0; padding-left: 16px; }
+.m-brief li + li { margin-top: 4px; }
+.m-link { display: inline-flex; align-items: center; gap: 4px; color: var(--ask-ink); font-size: 13.5px; font-weight: 500; margin-top: 8px; }
+.m-link svg { width: 14px; height: 14px; }
+.m-toast { position: absolute; right: 24px; bottom: 22px; width: 320px; background: #1b2533; color: #eef1f5; border-radius: 12px; padding: 14px 16px; box-shadow: 0 6px 12px rgb(0 0 0 / .12), 0 18px 40px rgb(0 0 0 / .18); }
+.m-toast .h { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.m-toast .h svg { color: var(--tasks); }
+.m-toast p { margin: 6px 0 12px; font-size: 13.5px; color: #c4cad3; }
+.m-toast .b { display: flex; gap: 8px; }
+.m-toast .m-btn { background: transparent; color: #eef1f5; border-color: #4a5563; }
+.m-toast .m-btn.light { background: #eef1f5; color: #1b2533; border-color: transparent; }
+.m-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; padding: 2px 7px; border-radius: 4px; background: color-mix(in oklab, var(--hue) 18%, #fff); color: var(--hue-ink); white-space: nowrap; }
+.m-chip.solid { background: var(--hue); color: var(--on-fill); }
+.m-chip.off { background: #fff; color: var(--m-ink-3); box-shadow: inset 0 0 0 1px var(--m-line-2); }
+.m-chip.off i { opacity: .35; }
+.m-chip i { width: 8px; height: 8px; border-radius: 99px; background: var(--hue); display: inline-block; }
+.m-dots { display: inline-flex; gap: 3px; }
+.m-dots i { width: 7px; height: 7px; border-radius: 99px; background: var(--hue); }
+
+/* Agents mock */
+.m-team .m-row { padding: 11px 4px; }
+.m-team .t b { font-weight: 600; }
+.m-team .meta { width: 150px; flex: none; white-space: nowrap; font-size: 12px; color: var(--m-ink-2); }
+.m-team .meta .m-dots { display: flex; margin-top: 3px; }
+.m-team .m-row.sel { background: var(--m-sunken); box-shadow: inset 2px 0 0 var(--hue); }
+.m-sheet { position: absolute; top: 0; right: 0; bottom: 0; width: 440px; background: #fff; border-left: 1px solid var(--m-line); box-shadow: -12px 0 32px rgb(27 37 51 / .10); display: flex; flex-direction: column; }
+.m-sheet-h { display: flex; align-items: center; gap: 12px; padding: 18px 22px 14px; border-bottom: 2px solid var(--hue); }
+.m-sheet-h .m-tile { width: 32px; height: 32px; border-radius: 7px; }
+.m-sheet-h b { font-size: 18px; font-weight: 600; display: block; }
+.m-sheet-h small { color: var(--m-ink-3); font-size: 12.5px; }
+.m-sheet-b { padding: 4px 22px; flex: 1; overflow: hidden; }
+.m-sheet-b h5 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--m-ink-2); }
+.m-seg { display: inline-flex; border: 1px solid var(--m-line-2); border-radius: 6px; overflow: hidden; }
+.m-seg span { padding: 5px 11px; font-size: 13px; font-weight: 500; color: var(--m-ink-2); border-left: 1px solid var(--m-line); }
+.m-seg span:first-child { border-left: 0; }
+.m-seg span.on { background: #1b2533; color: #fff; }
+.m-rule { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--m-line); font-size: 13.5px; }
+.m-rule .t { flex: 1; }
+.m-rule .v { font-size: 12.5px; color: var(--m-ink-2); width: 74px; text-align: right; }
+.m-rule .v.diff { color: var(--ask-ink); font-weight: 600; }
+.m-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.m-chips .m-chip { font-size: 12.5px; padding: 4px 9px; }
+.m-sheet-f { display: flex; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--m-line); }
+.m-sheet-f .g { flex: 1; }
+
+/* Setup mock */
+.m-setup { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 32px; }
+.m-sub a { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 5px; color: var(--m-ink-2); text-decoration: none; font-size: 14px; }
+.m-sub a.on { background: var(--m-sunken); color: var(--m-ink); font-weight: 600; box-shadow: inset 2px 0 0 var(--settings); }
+.m-sub a i { width: 8px; height: 8px; border-radius: 99px; background: var(--hue); }
+.m-sub .sep { height: 1px; background: var(--m-line); margin: 8px 10px; }
+.m-switchrow { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--m-line); font-size: 15px; }
+.m-switchrow .t { flex: 1; }
+.m-sw { width: 38px; height: 22px; border-radius: 99px; background: var(--m-line-2); position: relative; flex: none; }
+.m-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 99px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
+.m-sw.on { background: var(--approvals); }
+.m-sw.on::after { left: 19px; }
+.m-swlabel { font-size: 13px; color: var(--m-ink-3); width: 80px; text-align: right; white-space: nowrap; }
+.m-note { font-size: 12.5px; color: var(--m-ink-3); }
+
+/* History mock */
+.m-filters { display: flex; gap: 8px; margin-bottom: 14px; align-items: center; }
+.m-select { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--m-line-2); border-radius: 5px; padding: 5px 10px; font-size: 13px; }
+.m-select svg { width: 13px; height: 13px; color: var(--m-ink-3); }
+.m-day { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--m-ink-2); margin: 14px 0 2px; }
+.m-hrow { display: flex; align-items: flex-start; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--m-line); }
+.m-hrow .t { flex: 1; min-width: 0; }
+.m-hrow .t small { display: block; color: var(--m-ink-3); font-size: 12.5px; }
+.m-hrow .m-time { padding-top: 1px; }
+.m-hrow .ag { width: 150px; flex: none; font-size: 12.5px; color: var(--m-ink-2); padding-top: 2px; }
+.m-hrow .t small.m-steps { margin: 6px 0 0; padding: 2px 0 2px 12px; border-left: 1px solid var(--m-line-2); max-width: 60ch; }
+.m-caret { display: inline-flex; align-items: center; gap: 3px; color: var(--ask-ink); font-size: 12.5px; font-weight: 500; }
+.m-caret svg { width: 13px; height: 13px; }
+.m-blip { width: 10px; height: 10px; border-radius: 99px; background: var(--hue); flex: none; margin-top: 6px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="mk-t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#eef0f5"/></linearGradient>
+    <linearGradient id="mk-i" gradientUnits="userSpaceOnUse" x1="300" y1="230" x2="800" y2="810"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#2f97ff"/></linearGradient>
+  </defs>
+  <symbol id="mark" viewBox="100 100 824 824"><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#mk-t)"/><g transform="translate(512 520) scale(1.2) translate(-480 -525)" fill="none" stroke="url(#mk-i)" stroke-width="112"><circle cx="480" cy="420" r="130"/><path d="M610 240V630A130 130 0 0 1 367.42 695"/></g></symbol>
+  <symbol id="i-today" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+  <symbol id="i-hist" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+  <symbol id="i-agents" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></symbol>
+  <symbol id="i-setup" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="i-q" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8"/><path d="M16 17H8"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="top">
+    <h1>Simpler Gabe</h1>
+    <p>A proposal to make Gabe easy for admin staff while keeping its colours and full control over the agents. Fewer places to look, one way to hand out work, and permissions you can read in one glance.</p>
+    <div class="meta">Proposal · 4 Dec 2026 · revised · nothing built yet</div>
+  </header>
+
+  <div class="keep" role="note">
+    <b>Stays as it is:</b>
+    <span>all nine area colours and where they're used</span>
+    <span>the Agents page, map and team list</span>
+    <span>pause, model, manager, job, instructions and what each agent can do</span>
+    <span>requesting new agents</span>
+    <span>every per-action rule, for the company and each agent</span>
+  </div>
+
+  <section id="problems">
+    <h2>What gets in the way now</h2>
+    <p class="lede">From walking every screen of the current build with this week's data.</p>
+    <ul class="findings">
+      <li><strong>Nine places to go</strong><span>Approvals, Inbox and Notes each hold something that belongs on another page: approvals are decided from Today, email is read in Gmail, and notes are mostly corrected by telling Gabe.</span></li>
+      <li><strong>Four ways to give work</strong><span>The box on Today, the Ask Gabe page, the job bar on Agents and assigning a task to a bot. Slack is a fifth. Only the Agents bar lets you choose who does it.</span></li>
+      <li><strong>Approvals in four places</strong><span>A banner, three on Today, the Approvals page and each agent's sheet. Questions from agents look different from approvals but land in the same list.</span></li>
+      <li><strong>Permissions in three layers that can disagree</strong><span>Company rules (3 kinds of action plus 21 specific actions), each agent's freedom level, and each agent's own rules. Answering "will Communications email this client without asking me?" means reading all three.</span></li>
+      <li><strong>Engineering in plain view</strong><span>Price per million tokens, provider keys, commit hashes, a GitHub token, Slack tokens (<code>xoxp-…</code>), member IDs and "Check every (minutes)", next to settings staff do use.</span></li>
+      <li><strong>Activity records lookups, not outcomes</strong><span>Of the 15 rows for today and Wednesday, 2 are things another person saw: the two brief emails. The rest are "Checked the date and time", "Looked through recent notes" and similar.</span></li>
+      <li><strong>Approvals expire when the app closes</strong><span>Anything waiting is marked expired on the next start and the agent is told no. Staff have to keep the app open or redo the work.</span></li>
+      <li><strong>The brief is a document, not a to-do list</strong><span>It names things to act on in prose. Acting on one means leaving the brief and finding the right page.</span></li>
+    </ul>
+  </section>
+
+  <section id="shape">
+    <h2>Six places, same colours</h2>
+    <p class="lede">Each area keeps its hue. Three areas stop being pages of their own; their colour goes with their content to where it's used.</p>
+    <div class="navcmp">
+      <div class="navcol">
+        <h4>Now · 9 areas</h4>
+        <ul>
+          <li><span class="sw" style="background:var(--today)"></span>Today</li>
+          <li><span class="sw" style="background:var(--ask)"></span>Ask Gabe</li>
+          <li><span class="sw" style="background:var(--approvals)"></span>Approvals</li>
+          <li><span class="sw" style="background:var(--tasks)"></span>Tasks</li>
+          <li class="sep" aria-hidden="true"></li>
+          <li><span class="sw" style="background:var(--inbox)"></span>Inbox</li>
+          <li><span class="sw" style="background:var(--notes)"></span>Notes</li>
+          <li><span class="sw" style="background:var(--activity)"></span>Activity</li>
+          <li class="sep" aria-hidden="true"></li>
+          <li><span class="sw" style="background:#1b2533"></span>Agents</li>
+          <li><span class="sw" style="background:var(--settings)"></span>Settings</li>
+        </ul>
+      </div>
+      <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow"/></svg></div>
+      <div class="navcol">
+        <h4>Proposed · 6 areas</h4>
+        <ul>
+          <li><span class="sw" style="background:var(--today)"></span>Today<em>with Needs you (pink)</em></li>
+          <li><span class="sw" style="background:var(--ask)"></span>Ask Gabe</li>
+          <li><span class="sw" style="background:var(--tasks)"></span>Tasks</li>
+          <li><span class="sw" style="background:var(--activity)"></span>Activity</li>
+          <li class="sep" aria-hidden="true"></li>
+          <li><span class="sw" style="background:#1b2533"></span>Agents</li>
+          <li><span class="sw" style="background:var(--settings)"></span>Settings</li>
+          <li class="sep" aria-hidden="true"></li>
+          <li class="gone"><span class="sw" style="background:var(--approvals)"></span>Approvals<em>Needs you on Today</em></li>
+          <li class="gone"><span class="sw" style="background:var(--inbox)"></span>Inbox<em>items on Today</em></li>
+          <li class="gone"><span class="sw" style="background:var(--notes)"></span>Notes<em>a Settings tab</em></li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>Where each screen goes</h3>
+    <table class="moves">
+      <thead><tr><th>Now</th><th>Goes to</th><th>Change</th></tr></thead>
+      <tbody>
+        <tr><td><span class="sw" style="background:var(--today)"></span>Today</td><td>Today</td><td>Needs you first, with one item open. Calendar, due tasks and the brief's key points beside it. Recent activity drops off.</td></tr>
+        <tr><td><span class="sw" style="background:var(--approvals)"></span>Approvals</td><td>Today › Needs you</td><td>The page goes; pink stays as the Needs you colour, the count in the rail and the outline on waiting items. Decided ones are in Activity.</td></tr>
+        <tr><td><span class="sw" style="background:var(--ask)"></span>Ask Gabe</td><td>Ask Gabe</td><td>Same page. The ask bar sits on top of every page and has a "To" picker, so any agent can be given a job from anywhere.</td></tr>
+        <tr><td><span class="sw" style="background:var(--tasks)"></span>Tasks</td><td>Tasks</td><td>One list grouped Overdue / Today / This week / Later; the board view goes. Owner, due and status filters stay. Recurring jobs show as tasks marked "Every Monday".</td></tr>
+        <tr><td><span class="sw" style="background:var(--inbox)"></span>Inbox</td><td>Today › Needs you</td><td>Sorted email shows as cyan items ("3 emails need a reply") with drafts ready. Reading email stays in Gmail.</td></tr>
+        <tr><td><span class="sw" style="background:var(--notes)"></span>Notes</td><td>Settings › What Gabe knows</td><td>Same list, same colour, one tab. Day to day, staff correct Gabe in Ask.</td></tr>
+        <tr><td><span class="sw" style="background:var(--activity)"></span>Activity</td><td>Activity</td><td>Outcomes first (sent, booked, added, failed), each with the agent that did it. Lookups fold under each outcome. Agent filter, and the agent timeline moves here.</td></tr>
+        <tr><td><span class="sw" style="background:#1b2533"></span>Agents</td><td>Agents</td><td>Map, team list and sheet stay. Freedom and rules become one readable "Ask me before" list per agent. The job bar becomes the global ask bar.</td></tr>
+        <tr><td><span class="sw" style="background:var(--settings)"></span>Settings</td><td>Settings</td><td>Approval rules lead with six switches; the per-action rules stay below them. Provider keys, prices, version and tokens go under Advanced.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="home">
+    <h2>Today</h2>
+    <p class="lede">What needs you is open and decidable in place, coloured by where it came from. Everything else is one line.</p>
+    <figure>
+      <div class="stage" data-stage>
+        <div class="frame">
+          <div class="m">
+            <aside class="m-rail">
+              <div class="m-brand"><svg viewBox="100 100 824 824"><use href="#mark"/></svg><div><b>Gabe</b><small>Example Co</small></div></div>
+              <nav class="m-nav">
+                <a class="on" data-a="today"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-today"/></svg></span>Today<span class="m-count">3</span></a>
+                <a data-a="ask"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-ask"/></svg></span>Ask Gabe</a>
+                <a data-a="tasks"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg></span>Tasks</a>
+                <a data-a="activity"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-hist"/></svg></span>Activity</a>
+                <div class="m-sep"></div>
+                <a data-a="agents"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-agents"/></svg></span>Agents</a>
+                <a data-a="settings"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-setup"/></svg></span>Settings</a>
+              </nav>
+            </aside>
+            <div class="m-main">
+              <div class="m-bar"><span class="m-to" data-a="ask"><span class="d"></span>To Gabe<svg viewBox="0 0 24 24"><use href="#i-down"/></svg></span>Ask or give a job<span class="m-kbd">⌘K</span></div>
+              <div class="m-page">
+                <div class="m-ph" data-a="today"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-today"/></svg></span><h1>Good afternoon</h1></div>
+                <div class="m-cols">
+                  <div>
+                    <div class="m-head" data-a="approvals">Needs you <span class="m-count">3</span><span class="r">1 of 3</span></div>
+                    <article class="m-card">
+                      <div class="m-card-h" data-a="approvals"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-shield"/></svg></span><div><b>Send this reply to Aoife Byrne?</b><small><span class="m-who" data-a="inbox"><i></i>Communications</span> · outside the company · 10 min ago</small></div></div>
+                      <div class="m-letter">
+                        <div class="s">Re: Venue for the March offsite</div>
+                        <p>Hi Aoife,</p>
+                        <p>Thanks for holding the room. We'd like to confirm the 12th and 13th for 24 people, with lunch both days. Could you send the contract over this week?</p>
+                        <p>Best,<br>Sarah</p>
+                      </div>
+                      <div class="m-why">Aoife asked for an answer by Friday. The dates match the offsite task.</div>
+                      <div class="m-actions">
+                        <span class="l">Conversation</span>
+                        <span class="m-btn">Don't send</span>
+                        <span class="m-btn">Change</span>
+                        <span class="m-btn go"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg>Send</span>
+                      </div>
+                    </article>
+                    <div style="margin-top:8px">
+                      <div class="m-row" data-a="ask"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-q"/></svg></span><span class="t">Which address goes on the Acme invoice?<small>Question from Operations lead</small></span><span class="m-btn sm">Answer</span></div>
+                      <div class="m-row" data-a="inbox"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-mail"/></svg></span><span class="t">2 emails need a reply<small>Drafts ready from Inbox triage</small></span><span class="m-btn sm">Review</span></div>
+                    </div>
+                  </div>
+                  <div class="m-side">
+                    <div>
+                      <div class="m-head" data-a="today">Calendar</div>
+                      <div class="m-row m-past"><span class="m-time">09:45</span><span class="t">Call with Shea</span></div>
+                      <div class="m-row"><span class="m-time">11:30</span><span class="t">Finance check-in</span></div>
+                    </div>
+                    <div>
+                      <div class="m-head" data-a="tasks">Due</div>
+                      <div class="m-row"><span class="m-box"></span><span class="t">Send the board pack</span><span class="m-late">Overdue</span></div>
+                      <div class="m-row"><span class="m-box"></span><span class="t">Confirm the caterer</span><span class="m-time" style="width:auto">Today</span></div>
+                    </div>
+                    <div>
+                      <div class="m-head" data-a="today">Brief</div>
+                      <ul class="m-brief">
+                        <li>The 09:45 call moved; your diary is up to date.</li>
+                        <li>Two invoices are due Friday.</li>
+                      </ul>
+                      <span class="m-link">Full brief<svg viewBox="0 0 24 24"><use href="#i-right"/></svg></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="m-toast" role="status">
+              <div class="h"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg>Sent</div>
+              <p>You've said yes to Communications' last 3 replies to example.ie unchanged.</p>
+              <div class="b"><span class="m-btn sm light">Stop asking for these</span><span class="m-btn sm">Keep asking</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>One open item, three buttons.</b> Each item says which agent is asking, in that agent's colour, and carries the tile of its area: pink for approvals, blue for questions, cyan for email. The "To" picker in the ask bar sends a job to any agent. The toast is the learned-rule offer described under process changes.</figcaption>
+    </figure>
+  </section>
+
+  <section id="agents">
+    <h2>Agents</h2>
+    <p class="lede">The map, team list and every control stay. The sheet gets simpler to read: one freedom choice that spells out what it means, the kinds of work as coloured switches, and the model.</p>
+    <figure>
+      <div class="stage" data-stage>
+        <div class="frame">
+          <div class="m">
+            <aside class="m-rail">
+              <div class="m-brand"><svg viewBox="100 100 824 824"><use href="#mark"/></svg><div><b>Gabe</b><small>Example Co</small></div></div>
+              <nav class="m-nav">
+                <a data-a="today"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-today"/></svg></span>Today<span class="m-count">3</span></a>
+                <a data-a="ask"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-ask"/></svg></span>Ask Gabe</a>
+                <a data-a="tasks"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg></span>Tasks</a>
+                <a data-a="activity"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-hist"/></svg></span>Activity</a>
+                <div class="m-sep"></div>
+                <a class="on" data-a="agents"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-agents"/></svg></span>Agents</a>
+                <a data-a="settings"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-setup"/></svg></span>Settings</a>
+              </nav>
+            </aside>
+            <div class="m-main">
+              <div class="m-bar"><span class="m-to" data-a="inbox"><span class="d"></span>To Communications<svg viewBox="0 0 24 24"><use href="#i-down"/></svg></span>Ask or give a job<span class="m-kbd">⌘K</span></div>
+              <div class="m-page">
+                <div class="m-ph" data-a="agents"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-agents"/></svg></span><div><h1>Agents</h1><small>7 agents · 1 working</small></div></div>
+                <div class="m-head" data-a="neutral" style="width:504px">Team</div>
+                <div class="m-team" style="width:504px">
+                  <div class="m-row" data-a="ask"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-spark"/></svg></span><span class="t"><b>Gabe</b><small>Chief of staff</small></span><span class="meta">Opus · Company rules<span class="m-dots"><i data-a="ask"></i><i data-a="tasks"></i><i data-a="notes"></i></span></span><span class="m-chip" data-a="neutral">Idle</span></div>
+                  <div class="m-row" data-a="today"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-doc"/></svg></span><span class="t"><b>Briefing writer</b><small>Writes the daily brief</small></span><span class="meta">Opus · Look, don't touch<span class="m-dots"><i data-a="today"></i><i data-a="inbox"></i><i data-a="tasks"></i><i data-a="notes"></i></span></span><span class="m-chip" data-a="neutral">Idle</span></div>
+                  <div class="m-row" data-a="tasks"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg></span><span class="t"><b>Operations lead</b><small>Keeps work on track</small></span><span class="meta">Sonnet · Normal<span class="m-dots"><i data-a="tasks"></i><i data-a="today"></i></span></span><span class="m-chip solid" data-a="tasks">Working</span></div>
+                  <div class="m-row sel" data-a="inbox"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg></span><span class="t"><b>Communications</b><small>Drafts and sends</small></span><span class="meta">Sonnet · Custom<span class="m-dots"><i data-a="inbox"></i><i data-a="today"></i><i data-a="notes"></i></span></span><span class="m-chip" data-a="neutral">Idle</span></div>
+                  <div class="m-row" data-a="inbox"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg></span><span class="t"><b>Inbox triage</b><small>Sorts new email</small></span><span class="meta">Haiku · Look, don't touch<span class="m-dots"><i data-a="inbox"></i></span></span><span class="m-chip" data-a="neutral">Idle</span></div>
+                  <div class="m-row" data-a="notes"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg></span><span class="t"><b>Notes keeper</b><small>Keeps the record</small></span><span class="meta">Haiku · Normal<span class="m-dots"><i data-a="notes"></i></span></span><span class="m-chip" data-a="neutral">Idle</span></div>
+                </div>
+              </div>
+              <div class="m-sheet" data-a="inbox">
+                <div class="m-sheet-h"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-bot"/></svg></span><div><b>Communications</b><small>Reports to Gabe · Sonnet</small></div><span class="m-grow"></span><span class="m-btn icon" aria-label="Close"><svg viewBox="0 0 24 24"><use href="#i-x"/></svg></span></div>
+                <div class="m-sheet-b">
+                  <h5>Freedom</h5>
+                  <div class="m-seg"><span>Look only</span><span>Check first</span><span>Normal</span><span>Company</span><span class="on">Custom</span></div>
+                  <h5>Ask me before it</h5>
+                  <div class="m-rule"><span class="t">Emails someone outside the company</span><span class="v">Ask</span></div>
+                  <div class="m-rule"><span class="t">Emails someone in the company</span><span class="v diff">Ask</span></div>
+                  <div class="m-rule"><span class="t">Books, moves or cancels a meeting</span><span class="v">Ask</span></div>
+                  <div class="m-rule"><span class="t">Answers someone in Slack</span><span class="v">Ask</span></div>
+                  <div class="m-rule"><span class="t">Deletes anything</span><span class="v diff">Never</span></div>
+                  <div class="m-rule"><span class="t">Adds a new agent</span><span class="v">Ask</span></div>
+                  <div class="m-note" style="margin-top:6px">Blue: stricter than the company rules.</div>
+                  <h5>Can work on</h5>
+                  <div class="m-chips">
+                    <span class="m-chip" data-a="inbox"><i></i>Email</span>
+                    <span class="m-chip" data-a="today"><i></i>Calendar</span>
+                    <span class="m-chip" data-a="notes"><i></i>Notes</span>
+                    <span class="m-chip off" data-a="tasks"><i></i>Tasks</span>
+                    <span class="m-chip off" data-a="ask"><i></i>Slack</span>
+                  </div>
+                  <h5>Model</h5>
+                  <div class="m-seg"><span>Haiku · fast</span><span class="on">Sonnet · balanced</span><span>Opus · best</span></div>
+                </div>
+                <div class="m-sheet-f"><span class="m-btn"><svg viewBox="0 0 24 24"><use href="#i-pause"/></svg>Pause</span><span class="g"></span><span class="m-btn">More settings</span><span class="m-btn ink">Give a job</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>Every agent control, readable at a glance.</b> Freedom presets fill in the "Ask me before" list; making a row stricter by hand turns it Custom and marks the row in blue. "Can work on" groups the 21 actions into five kinds of work in their area colours. Name, job, instructions, manager and the per-action list stay under More settings. The map stays above the team list (hidden here to show the sheet).</figcaption>
+    </figure>
+
+    <h3>Freedom, spelled out</h3>
+    <p>Today the four freedom levels sit beside a separate rules grid. In the proposal each level is a preset of the same rows, so the sheet always shows what it means. As now, an agent's freedom can only make it stricter than the company rules, never looser.</p>
+    <div class="fmap-wrap">
+      <table class="fmap">
+        <thead><tr><th>Freedom</th><th>Looks things up</th><th>Changes tasks, notes, drafts</th><th>Contacts anyone</th></tr></thead>
+        <tbody>
+          <tr><td>Look, don't touch</td><td>Yes</td><td>Never</td><td>Never</td></tr>
+          <tr><td>Check with me first</td><td>Yes</td><td>Asks</td><td>Asks</td></tr>
+          <tr><td>Normal</td><td>Yes</td><td>Company rules</td><td>Asks</td></tr>
+          <tr><td>Company rules</td><td>Yes</td><td>Company rules</td><td>Company rules</td></tr>
+          <tr><td>Custom</td><td colspan="3">Any row made stricter by hand</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="rules">
+    <h2>Ask me before</h2>
+    <p class="lede">The company rules: six switches cover the common cases, and the rule for every single action is still there below them. Agents follow these unless their own freedom is stricter.</p>
+    <figure>
+      <div class="stage" data-stage>
+        <div class="frame">
+          <div class="m">
+            <aside class="m-rail">
+              <div class="m-brand"><svg viewBox="100 100 824 824"><use href="#mark"/></svg><div><b>Gabe</b><small>Example Co</small></div></div>
+              <nav class="m-nav">
+                <a data-a="today"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-today"/></svg></span>Today<span class="m-count">3</span></a>
+                <a data-a="ask"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-ask"/></svg></span>Ask Gabe</a>
+                <a data-a="tasks"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg></span>Tasks</a>
+                <a data-a="activity"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-hist"/></svg></span>Activity</a>
+                <div class="m-sep"></div>
+                <a data-a="agents"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-agents"/></svg></span>Agents</a>
+                <a class="on" data-a="settings"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-setup"/></svg></span>Settings</a>
+              </nav>
+            </aside>
+            <div class="m-main">
+              <div class="m-page" style="padding-top:28px">
+                <div class="m-ph" data-a="settings"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-setup"/></svg></span><h1>Settings</h1></div>
+                <div class="m-setup">
+                  <nav class="m-sub">
+                    <a class="on">Ask me before</a>
+                    <a>Company</a>
+                    <a>Daily brief</a>
+                    <a>Connections</a>
+                    <a>Playbooks</a>
+                    <a data-a="notes"><i></i>What Gabe knows</a>
+                    <div class="sep"></div>
+                    <a>Advanced</a>
+                  </nav>
+                  <div>
+                    <div class="m-head" data-a="settings">Ask me before Gabe <span class="r">Saves as you go</span></div>
+                    <div class="m-switchrow"><span class="t">Emails someone outside the company</span><span class="m-swlabel">Ask</span><span class="m-sw on"></span></div>
+                    <div class="m-switchrow"><span class="t">Emails someone in the company</span><span class="m-swlabel">Just do it</span><span class="m-sw"></span></div>
+                    <div class="m-switchrow"><span class="t">Books, moves or cancels a meeting</span><span class="m-swlabel">Ask</span><span class="m-sw on"></span></div>
+                    <div class="m-switchrow"><span class="t">Answers someone in Slack</span><span class="m-swlabel">Ask</span><span class="m-sw on"></span></div>
+                    <div class="m-switchrow"><span class="t">Deletes anything</span><span class="m-swlabel">Ask</span><span class="m-sw on"></span></div>
+                    <div class="m-switchrow"><span class="t">Adds a new agent</span><span class="m-swlabel">Ask</span><span class="m-sw on"></span></div>
+
+                    <div class="m-row"><span class="t">Rules for single actions<small>21 actions · 2 set differently</small></span><span class="m-btn sm">Show<svg viewBox="0 0 24 24"><use href="#i-down"/></svg></span></div>
+
+                    <div class="m-head" data-a="settings" style="margin-top:26px">Don't ask again for</div>
+                    <div class="m-row"><span class="t">Communications: replies to people at example.ie<small>From your answers, 2 Dec</small></span><span class="m-btn sm ghost">Remove</span></div>
+                    <div class="m-row"><span class="t">Operations lead: blocking time in your own calendar<small>From your answers, 28 Nov</small></span><span class="m-btn sm ghost">Remove</span></div>
+                    <div class="m-row"><span class="t">Agents with their own freedom<small>Briefing writer, Communications, Inbox triage</small></span><span class="m-btn sm ghost">Agents</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>Plain verbs, one switch each.</b> Looking things up and keeping Gabe's own tasks and notes just happen and show in Activity. Exceptions can be added from real decisions or set by hand under "Rules for single actions", which keeps every row of today's grid. The last row lists agents with their own freedom, linked to their sheets.</figcaption>
+    </figure>
+  </section>
+
+  <section id="activity">
+    <h2>Activity</h2>
+    <p class="lede">What each agent did that anyone could see or would want to undo. The steps behind each one fold away.</p>
+    <figure>
+      <div class="stage" data-stage>
+        <div class="frame">
+          <div class="m">
+            <aside class="m-rail">
+              <div class="m-brand"><svg viewBox="100 100 824 824"><use href="#mark"/></svg><div><b>Gabe</b><small>Example Co</small></div></div>
+              <nav class="m-nav">
+                <a data-a="today"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-today"/></svg></span>Today<span class="m-count">3</span></a>
+                <a data-a="ask"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-ask"/></svg></span>Ask Gabe</a>
+                <a data-a="tasks"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-tasks"/></svg></span>Tasks</a>
+                <a class="on" data-a="activity"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-hist"/></svg></span>Activity</a>
+                <div class="m-sep"></div>
+                <a data-a="agents"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-agents"/></svg></span>Agents</a>
+                <a data-a="settings"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-setup"/></svg></span>Settings</a>
+              </nav>
+            </aside>
+            <div class="m-main">
+              <div class="m-bar"><span class="m-to" data-a="ask"><span class="d"></span>To Gabe<svg viewBox="0 0 24 24"><use href="#i-down"/></svg></span>Ask or give a job<span class="m-kbd">⌘K</span></div>
+              <div class="m-page">
+                <div class="m-ph" data-a="activity"><span class="m-tile"><svg viewBox="0 0 24 24"><use href="#i-hist"/></svg></span><h1>Activity</h1><span class="r m-btn sm">Export CSV</span></div>
+                <div class="m-filters"><div class="m-seg"><span class="on">What was done</span><span>Every step</span></div><span class="m-select">Every agent<svg viewBox="0 0 24 24"><use href="#i-down"/></svg></span></div>
+                <div style="max-width:860px">
+                  <div class="m-day">Today</div>
+                  <div class="m-hrow" data-a="inbox"><span class="m-time">09:22</span><span class="m-blip"></span><span class="t">Emailed you the daily brief</span><span class="ag"><span class="m-who" data-a="today"><i></i>Briefing writer</span></span><span class="m-btn sm">Open</span></div>
+                  <div class="m-hrow" data-a="today"><span class="m-time">09:20</span><span class="m-blip"></span><span class="t">Wrote the daily brief <span class="m-caret">6 steps<svg viewBox="0 0 24 24"><use href="#i-down"/></svg></span>
+                    <small class="m-steps">Checked the task list · Searched email (failed once, retried) · Read 1 email · Looked through recent notes · Checked the calendar · Wrote the brief</small>
+                  </span><span class="ag"><span class="m-who" data-a="today"><i></i>Briefing writer</span></span><span class="m-btn sm">Open</span></div>
+                  <div class="m-hrow" data-a="tasks"><span class="m-time">08:41</span><span class="m-blip"></span><span class="t">Added task "Confirm the caterer"<small>From #ops in Slack</small></span><span class="ag"><span class="m-who" data-a="tasks"><i></i>Operations lead</span></span><span class="m-btn sm">Undo</span></div>
+                  <div class="m-day">Yesterday</div>
+                  <div class="m-hrow" data-a="inbox"><span class="m-time">16:05</span><span class="m-blip"></span><span class="t">Sent a reply to Aoife Byrne<small>You said yes</small></span><span class="ag"><span class="m-who" data-a="inbox"><i></i>Communications</span></span><span class="m-btn sm">Open</span></div>
+                  <div class="m-hrow" data-a="today"><span class="m-time">11:12</span><span class="m-blip"></span><span class="t">Booked "Finance check-in", Thu 11:30<small>You said yes after changing the time</small></span><span class="ag"><span class="m-who" data-a="tasks"><i></i>Operations lead</span></span><span class="m-btn sm">Open</span></div>
+                  <div class="m-hrow" data-a="danger"><span class="m-time">10:00</span><span class="m-blip"></span><span class="t">Couldn't search email<small>Google sign-in has expired</small></span><span class="ag"><span class="m-who" data-a="ask"><i></i>Gabe</span></span><span class="m-btn sm">Fix</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption><b>Outcomes first, by agent.</b> Each row's dot keeps its area colour and names the agent in the agent's colour. "Every step" shows the full audit log as today; the agent filter replaces the timeline lanes on the Agents page.</figcaption>
+    </figure>
+  </section>
+
+  <section id="process">
+    <h2>Process changes</h2>
+    <p class="lede">The screens only get simpler if the way work is handed out and checked changes with them.</p>
+    <ol class="proc">
+      <li>
+        <h4>One bar for all work, sent to anyone</h4>
+        <div class="was"><b>Now</b>Four places to start work, and only the Agents bar lets you choose who does it.</div>
+        <div class="now"><b>Proposed</b>The ask bar on every page, with a "To" picker that defaults to Gabe and lists every agent in its colour. A task's "Give to…" button opens the same bar with the task attached.</div>
+      </li>
+      <li>
+        <h4>Freedom and rules read as one list</h4>
+        <div class="was"><b>Now</b>Company rules (24 rows), agent freedom (4 levels) and each agent's own rules all apply, and can disagree.</div>
+        <div class="now"><b>Proposed</b>Six "Ask me before" switches lead the company rules, with every per-action rule still set below them. Each agent's freedom is a preset of the same rows, shown on its sheet, with anything stricter in blue. Freedom still can't go past the company rules. Each agent's per-action list stays under More settings.</div>
+      </li>
+      <li>
+        <h4>Rules grow from decisions</h4>
+        <div class="was"><b>Now</b>To stop being asked, someone finds the right row and changes it, for every case.</div>
+        <div class="now"><b>Proposed</b>After three unchanged yeses to the same agent doing the same kind of thing for the same people, Gabe offers "Stop asking for these". Each exception is listed in Settings with a Remove button.</div>
+      </li>
+      <li>
+        <h4>Approvals wait as long as it takes</h4>
+        <div class="was"><b>Now</b>Closing the app expires every waiting approval and the agent is told no.</div>
+        <div class="now"><b>Proposed</b>Waiting approvals are kept across restarts and the job carries on when someone answers, the way interrupted work already resumes. "Expired" goes away.</div>
+      </li>
+      <li>
+        <h4>Decide without opening the app</h4>
+        <div class="was"><b>Now</b>A notification opens the Approvals page.</div>
+        <div class="now"><b>Proposed</b>Simple yes/no items carry Approve / Open on the macOS notification, and as a Slack DM to the owner (the Slack connection the FAQ bot already uses handles button presses).</div>
+      </li>
+      <li>
+        <h4>The brief hands out actions</h4>
+        <div class="was"><b>Now</b>A long document; follow-ups are sentences.</div>
+        <div class="now"><b>Proposed</b>The briefing writer also returns its follow-ups as items (reply, make a task, prepare for a meeting) that land in Needs you with a draft ready. The emailed brief stays as it is.</div>
+      </li>
+      <li>
+        <h4>Set up once, out of the way</h4>
+        <div class="was"><b>Now</b>Keys, prices, tokens and version details sit beside the settings staff change.</div>
+        <div class="now"><b>Proposed</b>A first-run checklist (email, calendar, Slack, Ask me before, brief time). Technical settings move to Settings › Advanced.</div>
+      </li>
+    </ol>
+  </section>
+
+  <section id="plan">
+    <h2>How to get there</h2>
+    <p class="lede">Each phase ships on its own and leaves the app working.</p>
+    <div class="phases">
+      <div>
+        <h4>1. New layout</h4>
+        <div class="sub">front end only</div>
+        <ul>
+          <li>Rail: Today, Ask Gabe, Tasks, Activity, Agents, Settings (<code>areas.ts</code>, <code>Shell.tsx</code>, <code>App.tsx</code>; old addresses redirect)</li>
+          <li>Needs you on Today replaces the Approvals page</li>
+          <li>Global ask bar with "To" picker replaces the Agents job bar</li>
+          <li>Activity: outcomes first, agent filter; timeline lanes move here</li>
+          <li>Notes becomes a Settings tab; keys and tokens move to Advanced</li>
+          <li>Inbox page and Tasks board view removed</li>
+        </ul>
+      </div>
+      <div>
+        <h4>2. Readable permissions</h4>
+        <div class="sub">small back-end changes</div>
+        <ul>
+          <li>Six switches written to the existing policy keys; per-action rules unchanged below</li>
+          <li>Freedom levels shown as presets of the same rows; Custom per row (stricter only)</li>
+          <li>"Can work on" groups on the agent sheet</li>
+          <li>"Stop asking for these" offers</li>
+          <li>Approvals kept across restarts (<code>state.py</code>)</li>
+        </ul>
+      </div>
+      <div>
+        <h4>3. Actions everywhere</h4>
+        <div class="sub">larger</div>
+        <ul>
+          <li>Brief follow-ups as Needs you items</li>
+          <li>Email triage into Needs you with drafts</li>
+          <li>Approve from macOS notifications and Slack</li>
+          <li>"Add to Slack" in place of pasted tokens</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="decide">
+    <h2>Decided</h2>
+    <ul class="asks">
+      <li><strong>The agent timeline moves to Activity</strong><span>As an agent filter. The Agents page keeps the map and team list.</span></li>
+      <li><strong>The Inbox page goes</strong><span>Sorted email shows as items on Today, with drafts ready.</span></li>
+      <li><strong>The Tasks board view goes</strong><span>One list grouped by due date.</span></li>    </ul>
+  </section>
+</div>
+
+<script>
+  // Scale each 1200px mockup frame to the column width.
+  const fit = (stage) => stage.style.setProperty("--s", String(stage.clientWidth / 1200));
+  const ro = new ResizeObserver((entries) => entries.forEach((e) => fit(e.target)));
+  document.querySelectorAll("[data-stage]").forEach((s) => { fit(s); ro.observe(s); });
+</script>
+</body>
+</html>

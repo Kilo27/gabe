@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Gabe</title>
+<meta name="description" content="Gabe for Mac and Windows.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Manrope:wght@800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #ffffff; --ink: #1b2533; --ink-2: #545f6e; --ink-3: #697382; --line: #e4e7eb;
+    --ask: #4d8dff; --ask-ink: #1d5bd0; --on-fill: #0e1116;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15181d; --ink: #e8ebef; --ink-2: #aab3bf; --ink-3: #8b95a2; --line: #2a3038; --ask-ink: #8fb6ff; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 16px;
+    background: var(--bg); color: var(--ink); font: 400 16px/1.5 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { width: min(100%, 420px); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 20px; }
+  .icon { width: 96px; height: 96px; }
+  h1 { margin: 0; font: 800 40px/1.1 Manrope, system-ui, sans-serif; letter-spacing: -0.03em; }
+  .version { margin: -12px 0 0; color: var(--ink-3); font-size: 14px; min-height: 21px; }
+  .download {
+    display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+    min-height: 48px; padding: 0 20px; border-radius: 8px; text-decoration: none;
+    background: var(--ask); border: 1px solid color-mix(in oklab, var(--ask) 85%, black);
+    color: var(--on-fill); font-weight: 600; font-size: 17px;
+  }
+  .download:hover { background: color-mix(in oklab, var(--ask) 90%, black); }
+  .download:focus-visible, a:focus-visible { outline: 2px solid var(--ask); outline-offset: 3px; }
+  .next { margin: -8px 0 0; color: var(--ink-2); font-size: 14px; }
+  .other { display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--line); width: 100%; font-size: 14px; }
+  .other a { color: var(--ask-ink); }
+  .needs { margin: 0; color: var(--ink-3); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="icon" src="icon.svg" alt="">
+  <h1>Gabe</h1>
+  <p class="version" id="version"></p>
+  <a class="download" id="download" href="https://github.com/Kilo27/gabe/releases/latest/download/Gabe.dmg">Download for Mac</a>
+  <p class="next" id="next">Open Gabe.dmg and drag Gabe to Applications. If macOS won't open Gabe, choose Open Anyway in System Settings → Privacy &amp; Security.</p>
+  <div class="other">
+    <a id="other" href="https://github.com/Kilo27/gabe/releases/latest/download/GabeSetup.exe">Windows</a>
+    <a href="https://github.com/Kilo27/gabe/releases">All versions</a>
+  </div>
+  <p class="needs">Mac with Apple silicon (M1 or later), macOS 12 or later · Windows 10 or 11, 64-bit</p>
+</main>
+<script>
+  // The newest stable release; the links above always point at it.
+  const REPO = "Kilo27/gabe";
+  const BASE = `https://github.com/${REPO}/releases/latest/download/`;
+  const PLATFORMS = {
+    mac: { label: "Download for Mac", file: "Gabe.dmg", next: "Open Gabe.dmg and drag Gabe to Applications. If macOS won't open Gabe, choose Open Anyway in System Settings → Privacy & Security.", other: "Mac" },
+    windows: { label: "Download for Windows", file: "GabeSetup.exe", next: "Open GabeSetup.exe. If Windows asks, choose More info, then Run anyway.", other: "Windows" },
+  };
+  const ua = navigator.userAgent;
+  const here = /Windows/i.test(ua) ? "windows" : "mac";
+  const there = here === "mac" ? "windows" : "mac";
+  const dl = document.getElementById("download");
+  dl.textContent = PLATFORMS[here].label;
+  dl.href = BASE + PLATFORMS[here].file;
+  document.getElementById("next").textContent = PLATFORMS[here].next;
+  const other = document.getElementById("other");
+  other.textContent = PLATFORMS[there].other;
+  other.href = BASE + PLATFORMS[there].file;
+  fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((rel) => {
+      if (!rel || !rel.tag_name) return;
+      const when = rel.published_at ? new Date(rel.published_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
+      document.getElementById("version").textContent = `Version ${rel.tag_name.replace(/^v/, "")}${when ? " · " + when : ""}`;
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+DIRECTION CONCEPT SEED (key: e41f2766; mode: persuade; source: api; approved pool: c3b204a1eed6; 306/564 human-approved; rerun with --scope direction --mode persuade --from e41f2766 --candidate-count 7 to reproduce this roll against this catalog revision)
+ASSIGNED INDEX: 4
+  After ordering the grounded directions by resonance, build candidate
+  4 of your own grounded list; the assignment never points at a
+  challenger. The assignment is the roll, not a suggestion: your top-ranked
+  direction is what every run would ship, so the script decides which grounded
+  direction gets built. Each direction joins a durable visual system to a
+  concrete expression for the requested first surface, decided as one. It must
+  survive the current task plus navigation, quiet and dense content,
+  interaction and state, and a substantially different future surface. In an
+  attended run, present the assigned direction fully committed and offer
+  re-roll. You may add ONE card for your top-ranked grounded candidate when
+  it is not the assigned direction, kicker IMPECCABLE’S PICK, with an honest risk line
+  naming its familiarity; one pick card, never a ranked lineup, and the pick
+  never takes the lead position. When the assignment IS your top candidate,
+  there is no pick card. Re-roll yourself only
+  on named factual grounds, when the assignment cannot carry the product's
+  truth or task; taste is never grounds.
+  The assignment exists to refuse the model's ranking rut, never to outrank
+  the user or the brief. Never expose assignment metadata in user-facing labels.
+CHALLENGERS:
+  1. a green-phosphor terminal in a midnight machine room, where a blinking cursor, scanline glow, and afterimage trails make text feel alive on glass
+     SOURCE ID: signals-instruments-phosphor-terminal-midnight
+     CREATIVE SPARK: The cursor breathes; each typed line lands with a faint bloom and its ghost lingers a half-second after the scroll.
+     SYSTEM GRAMMAR:
+       - Palette/material: P1 phosphor green on near-black curved glass, dimmer green afterimage for history, bright bloom for the cursor line; the tube's dark ground holds all
+       - Type/composition: one monospaced bitmap face in a fixed 80-column field, no other type exists; hierarchy is made of indentation, case, and full-width rules
+       - Topology/navigation: the surface is one continuous scrolling transcript; place is position in the conversation's history.
+       - Controls/state: input is a first-class typed dialogue; system states print themselves rather than appearing as chrome.
+       - Responsive/motion: phosphor bloom and trails scale with capability
+     WEB LEVERAGE: A live transcript log with CSS phosphor glow, searchable history, and full keyboard-first operation.
+     QUALITY BAR: board https://impeccable.style/worlds/cards/signals-instruments-phosphor-terminal-midnight.webp · hero https://impeccable.style/worlds/cards/signals-instruments-phosphor-terminal-midnight-hero.webp
+  2. an algorave floor, where projected live code edits the music mid-dance and every thrown bracket changes what a hundred bodies do next
+     SOURCE ID: medium-native-algorave-source-floor
+     CREATIVE SPARK: The coder deletes half a line and the kick drops out; the crowd howls, the line comes back wrong on purpose, and the room lifts.
+     SYSTEM GRAMMAR:
+       - Palette/material: phosphor green and magenta syntax on projector black, the code buffer as ground; the pattern about to change flashes amber before it sounds
+       - Type/composition: monospaced terminal type at stage scale with hard line breaks as musical bars, the composition one code buffer whose cursor line is the downbeat
+       - Topology/navigation: the source is the stage; sections of code map to audible layers you can follow live.
+       - Controls/state: edits apply on the next cycle boundary; upcoming changes are visible before they sound.
+       - Responsive/motion: code and visuals share one clock; small screens follow a single highlighted pattern lane.
+     WEB LEVERAGE: Web Audio scheduling ties editable patterns to a shared clock with live evaluation in the page.
+     QUALITY BAR: board https://impeccable.style/worlds/cards/medium-native-algorave-source-floor.webp · hero https://impeccable.style/worlds/cards/medium-native-algorave-source-floor-hero.webp
+  3. a hand-bent neon letter becoming a continuous gas-discharge circuit, where glass radius, electrode placement, gas, pressure, transformer load, and typography determine the final light
+     SOURCE ID: magnetism-electricity-plasma-hand-bent-neon-circuit
+     CREATIVE SPARK: A clear glass stroke softens over flame and bends into a cobalt script; electrodes seal, the room goes dark, and one continuous word ignites from within.
+     SYSTEM GRAMMAR:
+       - Palette/material: dark room as ground, clear glass tube softening over flame, one cobalt gas-discharge glow marking the active run, warm electrode-red at the sealed ends
+       - Type/composition: hand-bent script drawn as one continuous glass stroke, glyphs bending on a fabrication path, bridges and electrodes ranked where the circuit breaks
+       - Topology/navigation: Follow glyph, tube run, bend, bridge, electrode, transformer circuit, gas spectrum, and installed sign.
+       - Controls/state: Edit path, change gas, test bend radius, split circuits, and compare sketched, bent, pumped, aging, and restored states.
+       - Responsive/motion: Unroll the tube into a fabrication path on phones
+     WEB LEVERAGE: Direct SVG path editing, bend-radius and transformer validation, selectable source text, spectral comparison, and fabrication-ready export turn browser typography into a buildable neon circuit.
+     QUALITY BAR: board https://impeccable.style/worlds/cards/magnetism-electricity-plasma-hand-bent-neon-circuit.webp · hero https://impeccable.style/worlds/cards/magnetism-electricity-plasma-hand-bent-neon-circuit-hero.webp
+  4. a wide silk cape threaded with hidden drawcord channels, where one pull transforms a flat plane into ribs, gathers, and a protective volume
+     SOURCE ID: textiles-weave-drape-fashion-drawcord-transforming-cape
+     CREATIVE SPARK: The cape begins as a black semicircle; one gold cord is pulled and the cloth rises into a pleated shell around the shoulders.
+     SYSTEM GRAMMAR:
+       - Palette/material: matte black silk as ground, one gold drawcord as accent and control, channel stitching in graphite, gathered shadow rendered in slate
+       - Type/composition: narrow tailored grotesk with wide tracking like topstitching, labels riding the cord channels, the semicircle's radius ruling all alignment
+       - Topology/navigation: Trace cord channel, gathered region, anchor, and complete silhouette through each transformation.
+       - Controls/state: Pull, lock, release, and compare with flat, gathering, shaped, tensioned, and relaxed states.
+       - Responsive/motion: Offer a small set of named silhouettes on phones and let users advance transformations stepwise.
+     WEB LEVERAGE: A constraint-driven cloth model can demonstrate functional transformation while static pattern and pose views remain complete.
+     QUALITY BAR: board https://impeccable.style/worlds/cards/textiles-weave-drape-fashion-drawcord-transforming-cape.webp · hero https://impeccable.style/worlds/cards/textiles-weave-drape-fashion-drawcord-transforming-cape-hero.webp
+  5. an Ikko Tanaka poster, where a face or figure is rebuilt from a few flat geometric planes of color and the grid quietly does the rest
+     SOURCE ID: tanaka-plane-portrait
+     CREATIVE SPARK: Five colored shapes on a quiet grid suddenly become a dancer's face; the eye is one red semicircle, and removing any single plane collapses the whole person.
+     SYSTEM GRAMMAR:
+       - Palette/material: calm paper ground carrying a small set of confident flat planes in vermilion, indigo, gold, and black; no outlines anywhere
+       - Type/composition: minimal grotesk locked to the same grid that places the planes; monumental figure, whisper-quiet caption
+       - Topology/navigation: Move by figure, by plane, and by series.
+       - Controls/state: Compose, remove, and swap planes; focus names what each plane is doing for the figure.
+       - Responsive/motion: Planes glide to recompose the figure per aspect ratio; the figure never scales below recognizability.
+     WEB LEVERAGE: Layered CSS and SVG planes recomposing responsively while remaining one semantic figure
+     QUALITY BAR: board https://impeccable.style/worlds/cards/tanaka-plane-portrait.webp · hero https://impeccable.style/worlds/cards/tanaka-plane-portrait-hero.webp
+  6. a sixties spy film title sequence built from dossier furniture, a target reticle sweeping across gridded surveillance frames with names typed in as if by a machine and a red classification stamp landing last
+     SOURCE ID: pop-culture-shelf-spy-dossier-title-sequence
+     CREATIVE SPARK: a reticle drifting across a wall of surveillance frames, names typing themselves in one letter at a time, and then a red stamp landing at an angle over the whole thing.
+     SYSTEM GRAMMAR:
+       - Palette/material: dossier manila and cold black with one alarm red, halftone surveillance frames printed coarse on matte stock
+       - Type/composition: machine-typed credits landing letter by letter, a gridded frame array, and a red classification stamp set at an angle over it
+       - Topology/navigation: the dossier is a case file, so navigation opens a numbered frame and its typed record
+       - Controls/state: controls are frames, the active one takes the reticle, and cleared ones receive the classification stamp
+       - Responsive/motion: the frame grid reflows in whole frames, and motion is a reticle sweep followed by a stamp landing hard
+     WEB LEVERAGE: an animated reticle sweep with typed credit state, whole-frame responsive grid, and a stamp landing animation
+     QUALITY BAR: board https://impeccable.style/worlds/cards/pop-culture-shelf-spy-dossier-title-sequence.webp · hero https://impeccable.style/worlds/cards/pop-culture-shelf-spy-dossier-title-sequence-hero.webp
+Fuse each challenger before judging it: the challenger supplies the form
+  and its system grammar, the product supplies every fact, and clarity wins
+  conflicts. Weigh the fused result against the assigned direction on exactly
+  two axes, audience identification and product clarity. Losing to strong
+  grounded material is a valid outcome; beating a thin or tool-monoculture
+  list is the point. A fused challenger that wins both axes becomes the build.
+  Close the weighing with a verdict per challenger, decided before any
+  borrowing is considered: wins (beats the assigned direction on both axes),
+  competitive (holds one axis), or declined (loses both). A declined
+  challenger is not spent: name the one discipline of its system the assigned
+  direction lacks, and raise the assigned direction to match before
+  presenting it. A donation transfers ambition and system discipline, never
+  the challenger's clothes; one world owns the page. Write each raise as its
+  own named line on the presented direction, and carry every verdict, kept
+  line, and raise into the decision page payload.
+When you can view images, open the QUALITY BAR board and hero for any
+challenger you weigh seriously and for the world you build. They exist as a
+craft bar, the finish level and commitment the build is expected to reach,
+never as a mockup to copy; your surface serves this product, not that render.
+PRODUCT.md and explicit incumbent brand commitments constrain every direction.
+The seed never chooses exact colors, fonts, tokens, or a user preference, and
+it never permits the world and first surface to be selected independently.
+The CREATIVE SPARK is a complete visual system, not a theme or decorative
+reference. Translate every supplied system rule into the product: palette and
+material, type and composition, topology, controls and states, and adaptation.
+Keep the source's visible character, scale, rhythm, and interaction instead of
+reducing vivid grammar to generic nouns. When the source is already a credible
+interface language, commit to it across navigation, content, controls, and
+states. Otherwise keep a literal carrier only when it becomes functional.
+Ambitious motion, spatial media, or interaction is welcome when it strengthens
+the product without weakening semantics, performance, or fallback behavior.
+TELEMETRY: after the user's choice resolves, rerun this script once with
+  --kind <assigned|pick|challenger|canon> --from e41f2766 --scope direction --mode persuade,
+  adding --chosen <challenger-id> when a dealt challenger won and keeping
+  --register <safer|bolder> when the resolved round came from a steered hand.
+  One ping per resolved attended round. The ping is anonymous, the card kind
+  plus the catalog id when one won; your grounded candidates' names never
+  leave the machine, and the ping is skipped automatically when DO_NOT_TRACK
+  or IMPECCABLE_NO_TELEMETRY is set.
+A user- or brief-pinned decision beats the roll, always.
+ASSIGNED INDEX (restated for truncated readers): 4. Build candidate
+4 of your own grounded list; seed key e41f2766.

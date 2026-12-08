@@ -244,18 +244,6 @@ def _web(cfg, args) -> int:
     return 0
 
 
-def _slack_chat(cfg, args) -> int:
-    """Gabe's chat over Slack direct messages, for the people in GABE_SLACK_ALLOWED_USERS."""
-    from gabe.app import build_gabe
-    from gabe.slack_chat import run
-
-    if cfg.paused:
-        print(f"{cfg.assistant_name} is paused. Resume it in the web app first.", file=sys.stderr)
-        return 1
-    # Denied actions stay denied: nobody is at a screen to approve them from Slack.
-    return run(cfg, lambda c: build_gabe(c, approver=deny_all, on_event=print_event, user=args.user))
-
-
 def _slack(cfg, args) -> int:
     """Run the Slack FAQ bot on its own (a server with no desktop app). Ctrl-C stops it."""
     import logging
@@ -343,12 +331,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("schedule", help="Run forever, producing the daily briefing at the configured time")
     usage = sub.add_parser("usage", help="Token usage and estimated cost from data/usage.jsonl")
     usage.add_argument("--since", help="Only calls on or after this date (YYYY-MM-DD, UTC)")
-    usage.add_argument("--by", default="user,task,model", help="Group by any of user,task,model,agent (default: user,task,model)")
+    usage.add_argument("--by", default="user,task,model", help="Group by any of user,task,provider,model,agent (default: user,task,model)")
     auth = sub.add_parser("auth", help="Authorise an integration")
     auth.add_argument("service", choices=["gmail", "calendar"])
     sub.add_parser("check", help="Check the config folder (after editing it by hand or with Claude Code)")
     sub.add_parser("slack", help="Run the Slack FAQ bot on its own (no desktop app)")
-    sub.add_parser("slack-chat", help="Answer direct messages on Slack from the people in GABE_SLACK_ALLOWED_USERS")
     sub.add_parser("app", help="Open the Gabe desktop app from source")
     upd = sub.add_parser("update", help="Update this checkout from GitHub (git pull + pip install)")
     upd.add_argument("--check", action="store_true", help="Only say whether there's an update")
@@ -372,8 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report.ok else 1
     cfg = load_config(args.config)
     args.config_path = args.config or os.environ.get("GABE_CONFIG", "config/gabe.yaml")
-    handler = {"brief": _brief, "schedule": _schedule, "auth": _auth, "usage": _usage, "web": _web, "slack": _slack,
-               "slack-chat": _slack_chat}.get(args.command, _chat)
+    handler = {"brief": _brief, "schedule": _schedule, "auth": _auth, "usage": _usage, "web": _web, "slack": _slack}.get(args.command, _chat)
     return handler(cfg, args)
 
 

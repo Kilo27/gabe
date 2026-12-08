@@ -15,6 +15,7 @@ const TOKEN = (() => {
 type NativeApi = {
   save_text(filename: string, content: string): Promise<boolean>;
   open_url(url: string): Promise<void>;
+  open_logs(): Promise<void>;
 };
 /** Native features in the desktop app; undefined in a browser. */
 export const native = (): NativeApi | undefined => (window as any).pywebview?.api;
@@ -89,12 +90,13 @@ export type EmailStatus = { state: "off" | "practice" | "missing_file" | "discon
 
 export type Task = {
   id: string; title: string; owner: string; due: string | null; notes: string; project: string;
-  status: TaskStatus; created: string; source?: string;
+  status: TaskStatus; created: string; source?: string; link?: string;
   handled_by?: { agent: string; agent_id: string; session_id: string; at: string };
 };
 export type Schedule = {
   id: string; name: string; instruction: string; when: string; every_minutes: number | null; at: string | null;
   days: string[]; between: string | null; paused: boolean; next_run: string; last_run: string | null; runs: number; session_id: string | null;
+  member?: string | null; member_name?: string | null;
 };
 export type TaskStatus = "open" | "in_progress" | "blocked" | "done" | "cancelled";
 
@@ -106,7 +108,16 @@ export type Approval = {
   session_id: string; session_title: string; tool: string; risk: string; integration: string; description: string;
   args: Record<string, any>; original_args?: Record<string, any>; reason: string; note: string; edited: boolean;
   decided_by?: string; live?: boolean; agent?: string;
+  offer?: StandingOffer | null;
 };
+export type FollowUp = {
+  id: string; source: "brief" | "email"; kind: "reply" | "task" | "prepare"; title: string; detail: string;
+  status: "open" | "done" | "dismissed"; created: string;
+  email?: { id: string; account: string; from: string; subject: string };
+  draft?: { to: string[]; subject: string; body: string };
+};
+export type StandingOffer = { agent: string; tool: string; people: string[] };
+export type Standing = StandingOffer & { id: string };
 
 export type ActivityItem =
   | { kind: "tool"; agent: string; tool: string; input: any; outcome: string; ts: string }
@@ -124,18 +135,27 @@ export type AuditRow = { ts: string; agent: string; tool: string; input: any; ou
 export type Email = { account?: string; id: string; from: string; to: string; subject: string; date: string; unread: boolean; snippet: string };
 export type Triage = { category: "reply" | "fyi" | "ignore"; owner: string; reason: string };
 
-export type McpServer = { name: string; state: "connected" | "error"; error: string | null; tools: number; transport: "stdio" | "http" };
+export type McpServer = { name: string; state: "connected" | "sign_in" | "error"; error: string | null; tools: number; transport: "stdio" | "http"; oauth?: boolean };
 
 export type PolicyRow = { name: string; risk: string; integration: string; description: string; decision: Decision; source: string };
 export type Decision = "allow" | "ask" | "deny";
+export type ProviderKind = "anthropic" | "openai_compatible";
+export type ProviderRow = { name: string; kind: ProviderKind; main: boolean; base_url: string; key_set: boolean | null; max_tokens_param: string };
 export type Settings = {
   assistant_name: string;
   company: { name: string; timezone: string; profile: string; facts: Record<string, string> };
   briefing: { time: string; days: string[]; email_to: string[] };
-  policy: { defaults: Record<string, Decision>; tools: PolicyRow[]; integrations: Record<string, Decision> };
+  policy: { defaults: Record<string, Decision>; tools: PolicyRow[]; integrations: Record<string, Decision>; exceptions: Standing[] };
   delegates: { name: string; description: string; instructions: string; tools: string[] | null }[];
   all_tools: string[];
   provider: Record<string, any>;
+  models: {
+    providers: ProviderRow[];
+    gabe: string;
+    tiers: Record<string, string>;
+    pricing: Record<string, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+    error?: string;
+  };
   integrations: { name: string; settings: Record<string, any>; status?: EmailStatus & CalendarStatus; servers?: McpServer[] }[];
   playbooks: { name: string; text: string }[];
   usage: { date: string; input: number; output: number; cached: number; steps: number }[];
@@ -149,13 +169,13 @@ export type AgentNow = { kind: "tool"; tool: string; input: any; outcome: string
 export type Agent = {
   id: string; name: string; log_name: string; kind: "chief" | "briefing" | "member"; role: string; instructions: string;
   tools: string[]; all_tools?: boolean; paused: boolean; held: boolean; freedom: string | null; model: string | null; model_in_use: string | null;
-  rules: Record<string, Decision>; decisions: Record<string, Decision>;
+  rules: Record<string, Decision>; decisions: Record<string, Decision>; company?: Record<string, Decision>;
   reports_to: string; status: AgentStatus; now: AgentNow | null; handed_by: string | null; session: string | null;
   waiting: string[]; asking?: boolean; never_used?: boolean; today: { done: number; problems: number; total: number };
 };
 export type TimelineItem = { ts: string; minute: number; tool: string; outcome: string; input: any };
 export type Proposal = { role: string; name: string; description: string; instructions: string; tools: string[]; reports_to: string; freedom: string; model: string | null };
-export type FreedomLevel = { key: string; label: string; explanation: string };
+export type FreedomLevel = { key: string; label: string; explanation: string; ceiling?: Record<string, Decision> };
 export type AgentsData = { day: string; today: string; agents: Agent[]; timeline: Record<string, TimelineItem[]>; request: (Job & { result?: Proposal }) | null; freedom_levels: FreedomLevel[] };
 
 export type FaqChannel = { id: string; name: string; private: boolean; member: boolean; members: number | null };
@@ -164,6 +184,8 @@ export type FaqAnswer = { outcome: "answered" | "not_covered" | "not_a_question"
 export type FaqQuestion = {
   id: string; ts: string; channel: string; channel_name: string; user: string; user_name: string; text: string;
   outcome: string; reply?: string; used?: string[]; error?: string; note?: string;
+  team_replies?: { user: string; user_name: string; text: string; ts: string }[];
+  resolved?: { question: string; answer: string; posted: boolean; saved: boolean; document: string | null; ts: string };
 };
 // `enabled: false` comes with no other fields.
 export type Faq = {
@@ -177,12 +199,27 @@ export type Faq = {
   reply_rule: Decision; questions: FaqQuestion[]; manifest: string; desktop: boolean;
 };
 
+export type SlackWatch = {
+  enabled: boolean; manifest: string; desktop: boolean; task_rule: Decision; token_set?: boolean;
+  settings?: { direct_messages: boolean; channels: string[]; every_minutes: number; note_tasks: boolean; task_owner: string; model: string };
+  status: { state: "off" | "missing_token" | "watching" | "error"; error?: string; user?: string; user_id?: string; workspace?: string; last_scan?: string;
+    conversations?: number; missing?: string[]; new_messages?: number; tasks_noted?: number; next_scan?: string; live?: string | null };
+  recent?: { ts: string; where: string; who: string; text: string; mine: boolean }[];
+  chat: { enabled: boolean; people: string[]; channels: string[]; share: string; approvals: boolean };
+  owner: string;
+  bot: { status: Faq["status"]; bot_token_set: boolean; app_token_set: boolean };
+};
+
 export type Commit = { sha: string; message: string; date: string };
 export type Updates = {
   state: "idle" | "current" | "available" | "installing" | "restart" | "error" | "unsupported";
   checked: string | null; error: string | null;
   kind: "mac_app" | "windows_app" | "source" | "package"; supported: boolean;
-  installed: { commit: string | null; built: string | null };
-  latest?: Commit; behind?: number | null; commits?: Commit[];
-  repo: string; branch: string; auto: boolean; token: "keychain" | "env" | "gh" | null;
+  installed: { commit: string | null; built: string | null; version: string };
+  latest?: Commit & { version?: string | null }; behind?: number | null; commits?: Commit[];
+  repo: string; branch: string; channel: "stable" | "beta"; auto: boolean; token: "keychain" | "env" | "gh" | null;
 };
+
+export type Setup = { checking: boolean; needs_key: boolean };
+
+export type LoginItem = { supported: boolean; enabled: boolean };

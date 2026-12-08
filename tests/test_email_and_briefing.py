@@ -189,3 +189,106 @@ def test_markdown_to_html():
     out = to_html("# Title\n\nSome *it* & **bold**\n1. a\n2. b\n---\n- x <y>")
     assert "<h2" in out and "<em>it</em>" in out and "&amp;" in out
     assert "<ol" in out and "<hr" in out and "x &lt;y&gt;" in out
+
+
+def test_read_email_lists_links_and_open_email_link_only_opens_those(gmail_cfg, monkeypatch):
+    import json
+
+    import gabe.integrations.links as links
+
+    cfg, fake = gmail_cfg
+    fake.msg["payload"]["parts"] = [
+        {"mimeType": "text/html", "body": {"data": b64(
+            '<p>See <a href="https://docs.x.co/budget?a=1&amp;b=2">the <b>budget</b></a></p>')}},
+        {"mimeType": "text/plain", "body": {"data": b64("See https://docs.x.co/budget?a=1&b=2 and https://x.co/faq.")}},
+    ]
+    reg = ToolRegistry()
+    load_integrations(cfg, reg)
+    opened = []
+    monkeypatch.setattr(links, "fetch_page", lambda url: opened.append(url) or {
+        "url": url, "text": "Budget: 10k", "links": [{"text": "Q3", "url": "https://docs.x.co/q3"}]})
+
+    open_link = reg.get("open_email_link")
+    assert "isn't in an email" in open_link.run({"url": "https://docs.x.co/budget?a=1&b=2"})
+    assert opened == []
+
+    msg = json.loads(reg.get("read_email").run({"id": "m1"}))
+    assert msg["links"] == [
+        {"text": "the budget", "url": "https://docs.x.co/budget?a=1&b=2"},
+        {"text": "", "url": "https://x.co/faq"},
+    ]
+    assert "Budget: 10k" in open_link.run({"url": "https://docs.x.co/budget?a=1&b=2"})
+    assert "Budget: 10k" in open_link.run({"url": "https://docs.x.co/q3"})  # a link on an opened page
+    assert "isn't in an email" in open_link.run({"url": "https://evil.co/?leak=secret"})
+    assert opened == ["https://docs.x.co/budget?a=1&b=2", "https://docs.x.co/q3"]
+
+
+def _resolve_to(monkeypatch, table):
+    import socket
+
+    def fake(host, port, *a, **k):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+
+
+def test_fetch_page_reads_html_and_follows_public_redirects(monkeypatch):
+    import httpx
+
+    from gabe.integrations.links import fetch_page
+
+    _resolve_to(monkeypatch, {"t.co": "93.184.216.34", "docs.x.co": "93.184.216.35"})
+
+    def handler(req):
+        if req.url.host == "t.co":
+            return httpx.Response(302, headers={"location": "https://docs.x.co/page"})
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=(
+            "<html><head><title>Budget &amp; plan</title><style>p{}</style></head>"
+            "<body><script>x()</script><h1>Plan</h1><p>Spend 10k</p><a href='/next'>Next</a></body></html>"))
+
+    page = fetch_page("https://t.co/abc", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert page["final_url"] == "https://docs.x.co/page" and page["title"] == "Budget & plan"
+    assert "Plan\nSpend 10k" in page["text"] and "x()" not in page["text"] and "p{}" not in page["text"]
+    assert page["links"] == [{"text": "Next", "url": "https://docs.x.co/next"}]
+
+
+@pytest.mark.parametrize("url,ip", [
+    ("http://localhost:8000/", "127.0.0.1"), ("http://router/", "192.168.1.1"),
+    ("http://meta/", "169.254.169.254"), ("http://v6/", "::1"),
+])
+def test_fetch_page_refuses_private_addresses(monkeypatch, url, ip):
+    from gabe.integrations.links import fetch_page
+
+    _resolve_to(monkeypatch, {urlsplit_host(url): ip})
+    with pytest.raises(ValueError, match="private or local"):
+        fetch_page(url, client=object())
+
+
+def test_fetch_page_refuses_redirect_to_private_address(monkeypatch):
+    import httpx
+
+    from gabe.integrations.links import fetch_page
+
+    _resolve_to(monkeypatch, {"t.co": "93.184.216.34", "internal": "10.0.0.5"})
+    hits = []
+
+    def handler(req):
+        hits.append(req.url.host)
+        return httpx.Response(302, headers={"location": "http://internal/admin"})
+
+    with pytest.raises(ValueError, match="private or local"):
+        fetch_page("https://t.co/x", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert hits == ["t.co"]
+
+
+def test_fetch_page_refuses_other_schemes():
+    from gabe.integrations.links import fetch_page
+
+    with pytest.raises(ValueError, match="http and https"):
+        fetch_page("file:///etc/passwd", client=object())
+
+
+def urlsplit_host(url):
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).hostname

@@ -34,7 +34,7 @@ integrations:
       backend: google      # google | local (practice: nobody is invited)
   - claude_code            # Gabe can change its own setup via Claude Code, with your OK (if installed)
   # FAQ bot: answers customers' questions in Slack from FAQ documents you upload
-  # (Settings → FAQ bot, or drop .txt/.md/.docx/.csv/.json files in faq/). See docs/FAQ_BOT.md.
+  # (Agents → FAQ bot, or drop .txt/.md/.docx/.csv/.json files in faq/). See docs/FAQ_BOT.md.
   # Each answer is the `reply_on_slack` action: "ask" (the default for outside actions) queues
   # it in Approvals; set policy.tools.reply_on_slack: allow to post straight away.
   # - name: faq
@@ -44,11 +44,21 @@ integrations:
   #     tone: Friendly and brief.
   #     where_to_look: "Help centre: https://help.example.com"   # where to point people the FAQ can't help
   #     slack:
-  #       enabled: true         # tokens: SLACK_BOT_TOKEN / SLACK_APP_TOKEN (the app keeps them in the keychain)
+  #       enabled: true         # its own Slack app: SLACK_BOT_TOKEN / SLACK_APP_TOKEN (keychain in the app)
   #       channels: []          # empty: every channel the bot has been added to
   #       answer: everyone      # everyone | external (guests and people from other workspaces)
   #       staff: []             # Slack member IDs that are never answered
   #       unanswered: {notify_channel: "#support-team", create_task: true, task_owner: Support}
+  # Your own Slack (Settings → Connections → Slack, docs/SLACK.md): DMs, group DMs and chosen channels feed the
+  # daily brief, and what people ask of you becomes tasks. Token: SLACK_USER_TOKEN (keychain in the app).
+  # - name: slack
+  #   settings:
+  #     direct_messages: true
+  #     channels: ["#leadership"]
+  #     every_minutes: 15
+  #     note_tasks: true          # follows the create_task approval rule
+  #     chat: {enabled: true, people: [U0123ABCD]}   # talk to Gabe in Slack: Gabe's own Slack app,
+  #                               # SLACK_ASSISTANT_BOT_TOKEN / SLACK_ASSISTANT_APP_TOKEN (not the FAQ bot's)
   # MCP servers (tools become <server>__<tool>; external unless set otherwise):
   # - name: mcp
   #   settings:
@@ -62,6 +72,11 @@ integrations:
   #       linear:
   #         url: https://mcp.linear.app/mcp
   #         headers: {Authorization: "Bearer ${LINEAR_TOKEN}"}
+  #       granola:                 # Settings → Connections → Granola signs in
+  #         url: https://mcp.granola.ai/mcp
+  #         auth: oauth
+  #         trust_annotations: true
+  #         exclude: [sign_out, give_feedback]
 
 policy:
   defaults:

@@ -16,30 +16,43 @@ company:
   # Any other key/value pairs here are shown to Gabe as company facts.
   working_hours: "Mon-Fri 09:00-17:30"
 
-# Model backend. Today: Anthropic API. Later: a local GLM server.
-# provider:
-#   kind: anthropic
-#   model: claude-opus-5-5
-#   effort: high
-#   refusal_fallback: true
-
+# Model backend. `provider:` is the main one; `providers:` adds others by name, and
+# Gabe's model and each tier can then be "<provider>:<model>" on any of them (a bare id is on
+# the main provider). Pick per tier whatever does that work best for the money, whoever serves it.
+# Settings → Advanced edits all of this; keys go in the keychain, never in this file.
 provider:
-  kind: openai_compatible
-  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
-  api_key_env: GEMINI_API_KEY
-  model: gemini-3.8-flash
-  max_tokens: 8192
-  tiers:
-    haiku: gemini-3.8-flash
-    sonnet: gemini-3.8-flash
-    opus: gemini-3.8-flash
-
+  kind: anthropic
+  model: claude-opus-5-5
+  effort: high            # low | medium | high | xhigh | max
+  refusal_fallback: true  # re-run a declined turn on a fallback model server-side
+  # Gabe runs on `model`; each team member runs on its tier (model: in the team file),
+  # or one its manager picks per job. Defaults shown; override any of them here.
+  # tiers: {haiku: claude-haiku-5-5, sonnet: claude-sonnet-5-5, opus: claude-opus-5-5}
+  # e.g. routine work on GLM, the rest on Claude:
+  # tiers: {haiku: "zai:glm-5.3-flash", sonnet: claude-sonnet-5-5, opus: claude-opus-5-5}
+# providers:
+#   zai:                                       # any OpenAI-compatible API: OpenAI, OpenRouter,
+#     kind: openai_compatible                  # Gemini, DeepSeek, Z.ai, vLLM / SGLang…
+#     base_url: https://api.z.ai/api/paas/v4
+#     api_key: "${ZAI_API_KEY}"                # from the environment (the app: its keychain)
+#   openai:
+#     kind: openai_compatible
+#     base_url: https://api.openai.com/v1
+#     api_key: "${OPENAI_API_KEY}"
+#     max_tokens_param: max_completion_tokens  # OpenAI's newer models refuse `max_tokens`
+#   gpu:
+#     kind: openai_compatible
+#     base_url: http://gpu-box.local:8000/v1   # vLLM / SGLang serving GLM on-prem
+#   claude2:
+#     kind: anthropic                          # another Anthropic account or compatible endpoint
+#     api_key: "${CLAUDE2_API_KEY}"
 
 data_dir: ../data
 
-# List prices in $ per million tokens, used only by `gabe usage` to estimate cost.
-# Keys are model names as the provider reports them. cache_read / cache_write fall
-# back to the input price when left out. Check providers' pages before budgeting.
+# List prices in $ per million tokens, used by `gabe usage` to estimate cost and shown next to
+# each model in Settings → Advanced. Keys are model names as the provider reports them, or
+# "<provider>:<model>" when one provider charges differently for the same model. cache_read /
+# cache_write fall back to the input price when left out. Check providers' pages before budgeting.
 pricing:                       # as of 2026-11-24
   claude-opus-5-5:   {input: 4.00, cache_read: 0.20, cache_write: 5.00, output: 20.00}
   claude-sonnet-5-5: {input: 2.00, cache_read: 0.10, cache_write: 2.50, output: 10.00}
@@ -61,7 +74,7 @@ integrations:
     settings:
       backend: gmail       # gmail | outbox (outbox writes to data/email/outbox, sends nothing)
       credentials_file: gmail_client_secret.json   # OAuth client from Google Cloud; see docs/GMAIL_SETUP.md
-  # Calendar: Google Calendar (Settings → Calendar → Sign in with Google, or `gabe auth calendar`),
+  # Calendar: Google Calendar (Settings → Connections → Calendar → Sign in with Google, or `gabe auth calendar`),
   # or `backend: local` for a practice calendar where nobody is invited. Booking, moving or
   # cancelling a meeting reaches guests, so it asks first by default.
   - name: calendar
@@ -78,7 +91,7 @@ integrations:
   #              base_url: https://api.z.ai/api/anthropic, auth_token: "${ZAI_API_KEY}",
   #              use_claude_login: false}
   # FAQ bot: answers customers' questions in Slack from FAQ documents you upload
-  # (Settings → FAQ bot, or drop .txt/.md/.docx/.csv/.json files in faq/). See docs/FAQ_BOT.md.
+  # (Agents → FAQ bot, or drop .txt/.md/.docx/.csv/.json files in faq/). See docs/FAQ_BOT.md.
   # Each answer is the `reply_on_slack` action: "ask" (the default for outside actions) queues
   # it in Approvals; set policy.tools.reply_on_slack: allow to post straight away.
   # - name: faq

@@ -17,21 +17,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from gabe import schedules
 from gabe.app import team_skills
+from gabe.followups import FollowUps, email_item, from_brief, write_draft
 from gabe.briefing import DAYS, BriefingSettings, build_briefer, company_tz, email_briefing, next_run, run_briefing
 from gabe.claude_code import find_claude, open_in_terminal
 from gabe.faq.slack import BOT_NAME as FAQ_BOT, REPLY_TOOL, SlackService
+from gabe.slack_approvals import SlackApprovals
+from gabe.slack_chat import ChatBridge, ChatSettings, SlackChat, SlackChatService
+from gabe.slack_watch import WATCHER as SLACK_WATCHER, SlackWatchService, WatchSettings as _WatchSettings
 from gabe.integrations import IntegrationContext, load_integrations
 from gabe.integrations._store import JsonStore
-from gabe.policy import Declined, Policy
-from gabe.providers import make_provider
+from gabe.policy import Decision, Declined, Policy, people, standing_offer
 from gabe.tools.registry import Risk, Tool, ToolRegistry
-from gabe.updater import TOKEN_NAME, UpdateError, Updater, UpdateSettings
+from gabe.updater import CHANNELS, TOKEN_NAME, UpdateError, Updater, UpdateSettings
 from gabe.web.state import WebState, check_args, friendly_error, new_id, now
 
 STATIC = Path(__file__).parent / "static"
@@ -42,14 +45,35 @@ DECISIONS = ("allow", "ask", "deny")
 
 def faq_provider(cfg):
     """The model the FAQ bot answers with (tests swap this out)."""
-    return make_provider(cfg.provider)
+    return cfg.make_provider()
+
+
+def check_anthropic_key(key: str, base_url: str | None = None) -> None:
+    """Raise a 400 with plain words unless Anthropic accepts the key (listing models costs nothing)."""
+    import anthropic
+
+    try:
+        anthropic.Anthropic(api_key=key, base_url=base_url or None, max_retries=0, timeout=20).models.list(limit=1)
+    except anthropic.AuthenticationError:
+        raise HTTPException(400, "That key didn't work. Check it was copied in full.") from None
+    except anthropic.PermissionDeniedError:
+        raise HTTPException(400, "That key can't use the API. Check its workspace in the Anthropic Console.") from None
+    except anthropic.APIConnectionError:
+        raise HTTPException(400, "Couldn't reach Anthropic. Check the internet connection, then try again.") from None
+    except anthropic.APIError as e:
+        raise HTTPException(400, friendly_error(e)) from None
 
 
 def create_app(config_path: str | Path, token: str | None = None, desktop: bool = False,
                resume_when: "threading.Event | None" = None, run_schedules: bool = True,
-               run_slack: bool = True, run_updates: bool | None = None) -> FastAPI:
+               run_slack: bool = True, run_updates: bool | None = None,
+               slack_reader_factory=None, keys_loaded: "threading.Event | None" = None) -> FastAPI:
     """`token`: when set, every /api call must carry it (X-Gabe-Token). The desktop app sets a
-    fresh one per launch so other programs and web pages on this computer can't use the API."""
+    fresh one per launch so other programs and web pages on this computer can't use the API.
+
+    `resume_when`: set once Gabe's model has its key; work that needs the model waits for it.
+    `keys_loaded`: set once the desktop app has looked in the keychain (until then the welcome
+    screen doesn't ask for a key that may just not have loaded yet)."""
     state = WebState(Path(config_path))
     app = FastAPI(title="Gabe", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.gabe = state
@@ -92,23 +116,114 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             return True
         return Declined(decided.get("note", ""))
 
+    # Two Slack services, each with its own Slack app, connection, settings and status:
+    # the FAQ bot (gabe/faq/slack.py) answers customers as itself; Gabe in Slack
+    # (gabe/slack_chat.py) works for the user. Either runs with the other off.
     slack = SlackService(state.config, approver=faq_approver, on_usage=state.record_usage,
                          provider_factory=lambda cfg: faq_provider(cfg))
     app.state.slack = slack
 
-    def slack_bot():
-        # The Slack FAQ bot stays connected while the app is open, and follows settings changes.
+    def run_service(service, name):
+        # Each stays connected while the app is open, and follows settings changes.
+        def loop():
+            if resume_when is not None:
+                resume_when.wait()
+            while True:
+                try:
+                    service.sync()
+                except Exception:
+                    log.exception("%s check failed", name)
+                time.sleep(15)
+
+        threading.Thread(target=loop, daemon=True, name=name).start()
+
+    if run_slack:
+        run_service(slack, "slack-faq")
+
+    # Each Slack conversation with Gabe runs as a conversation here; answers go back to Slack.
+    chat_bridge = ChatBridge(state, lambda: slack_chat.web())
+
+    def make_chat(bot):
+        return SlackChat(state.config, bot, chat_bridge.start, known_thread=chat_bridge.known_thread,
+                         owner=lambda: app.state.slack_watch.owner_id() if hasattr(app.state, "slack_watch") else "")
+
+    def slack_message(event):
+        # Every message event, the user's own included: the watcher reads it at once.
+        if hasattr(app.state, "slack_watch"):
+            app.state.slack_watch.poke(event)
+
+    def watching(cfg) -> bool:
+        s = _WatchSettings.from_config(cfg)
+        return bool(s and s.user_token)
+
+    # Approve from Slack: each waiting approval goes to the user as a DM from Gabe's app.
+    slack_approvals = SlackApprovals(
+        state, web=lambda: slack_chat.web(),
+        owner=lambda: app.state.slack_watch.owner_id() if hasattr(app.state, "slack_watch") else "",
+        enabled=lambda: ChatSettings.from_config(state.config()).approvals,
+        path=lambda: state.config().data_dir / "slack" / "approvals.json")
+
+    slack_chat = SlackChatService(state.config, chat=make_chat, on_message=slack_message, listen=watching,
+                                  on_action=slack_approvals.handle)
+    app.state.slack_chat = slack_chat
+    if run_slack:
+        run_service(slack_chat, "slack-chat")
+
+        def approvals_to_slack():
+            if resume_when is not None:
+                resume_when.wait()
+            while True:
+                try:
+                    slack_approvals.tick()
+                except Exception:
+                    log.exception("couldn't sync approvals with Slack")
+                time.sleep(3)
+
+        threading.Thread(target=approvals_to_slack, daemon=True, name="slack-approvals").start()
+
+    def watch_approver(tool, args):
+        """A task noted from Slack waits on the Approvals screen when the create_task rule says ask."""
+        rec = state.approvals.create(
+            session_id="", message_id="", session_title="Slack", agent=SLACK_WATCHER, tool=tool.name,
+            risk=tool.risk.value, integration=tool.integration, description=tool.description,
+            args=dict(args), reason="Noted from a Slack message.",
+        )
+        decided = state.approvals.wait(rec["id"])
+        if decided.get("status") == "approved":
+            args.clear()
+            args.update(decided["args"])
+            return True
+        return Declined(decided.get("note", ""))
+
+    def tasks_noted(tasks):
+        titles = "; ".join(t["title"] for t in tasks[:3]) + (f" and {len(tasks) - 3} more" if len(tasks) > 3 else "")
+        state.notify("done", f"{len(tasks)} {'task' if len(tasks) == 1 else 'tasks'} from Slack", titles)
+
+    watch_kw = {"reader_factory": slack_reader_factory} if slack_reader_factory else {}
+    def slack_arrived(messages):
+        # Someone wrote in the user's watched Slack: jobs set to run on a Slack message run now.
+        if not state.config().paused:
+            state.run_on_slack_message(messages)
+
+    slack_watch = SlackWatchService(state.config, approver=watch_approver, on_tasks=tasks_noted,
+                                    on_usage=state.record_usage, provider_factory=lambda cfg: faq_provider(cfg),
+                                    on_arrived=slack_arrived, **watch_kw)
+    app.state.slack_watch = slack_watch
+
+    def watch_slack():
+        # Reads the user's own Slack on its timetable (gabe/slack_watch.py) while the app is open.
         if resume_when is not None:
             resume_when.wait()
         while True:
             try:
-                slack.sync()
+                if not state.config().paused:
+                    slack_watch.tick()
             except Exception:
-                log.exception("Slack FAQ bot check failed")
-            time.sleep(15)
+                log.exception("Slack watch failed")
+            time.sleep(30)
 
     if run_slack:
-        threading.Thread(target=slack_bot, daemon=True, name="slack-faq").start()
+        threading.Thread(target=watch_slack, daemon=True, name="slack-watch").start()
 
     def idle() -> bool:
         """Nothing would be cut off by Gabe closing for an update."""
@@ -141,6 +256,22 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     def bad(msg: str, code: int = 400):
         raise HTTPException(code, msg)
+
+    # A second copy of the desktop app asks this one to come forward, then quits. It has its own
+    # secret (data/instance.json), which allows nothing else: the API token never leaves memory.
+    app.state.focus = None
+    app.state.focus_token = None
+
+    @app.post("/focus", include_in_schema=False)
+    def focus(request: Request):
+        import hmac
+
+        want = app.state.focus_token
+        if not want or not hmac.compare_digest(request.headers.get("x-gabe-focus", ""), want):
+            raise HTTPException(403, "Not allowed.")
+        if app.state.focus:
+            app.state.focus()
+        return {"ok": True}
 
     # -- helpers ---------------------------------------------------------------
 
@@ -308,6 +439,22 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             bad("There's no brief for that day.", 404)
         return {"date": date, "text": p.read_text()}
 
+    followups = FollowUps(state.web_dir / "followups.json")
+
+    def draft_replies(cfg, items: list[dict[str, Any]], on_event=None) -> int:
+        """Write a reply draft for each new reply follow-up (at most 5 per run)."""
+        n = 0
+        for it in [i for i in items if i["kind"] == "reply" and i.get("email")][:5]:
+            try:
+                d = write_draft(it, build_briefer(cfg, on_event=on_event or (lambda k, x: None)).send)
+            except Exception:
+                log.exception("couldn't draft a reply for %s", it["id"])
+                continue
+            if d:
+                followups.update(it["id"], draft=d)
+                n += 1
+        return n
+
     @app.post("/api/briefs/run")
     def run_brief():
         cfg = state.config()
@@ -325,6 +472,11 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             state.track("start", {"agent": name})
             try:
                 text, path = run_briefing(cfg, on_event=on_event)
+                try:  # the brief's follow-ups land in Needs you; a failure here never loses the brief
+                    added = followups.add(from_brief(text, build_briefer(cfg, on_event=on_event).send))
+                    draft_replies(cfg, added, on_event)
+                except Exception:
+                    log.exception("couldn't read follow-ups from the brief")
             finally:
                 state.track("end", {"agent": name})
             return {"date": path.stem}
@@ -448,9 +600,11 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             if err:
                 bad(f"That edit isn't valid: {err}.")
         try:
-            return state.approvals.decide(aid, approve, args, str(payload.get("note", "")).strip(), PERSON)
+            rec = state.approvals.decide(aid, approve, args, str(payload.get("note", "")).strip(), PERSON)
         except ValueError as e:
             bad(str(e), 409)
+        exceptions = (state.config().policy or {}).get("exceptions") or []
+        return {**rec, "offer": standing_offer(state.approvals.all(), exceptions, rec)}
 
     # -- tasks attached to a request ------------------------------------------------
 
@@ -485,11 +639,15 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     @app.get("/api/schedules")
     def list_schedules():
-        return schedules.list_all(state.config())
+        cfg = state.config()
+        team = cfg.team()
+        return [{**x, "member_name": (team.get(x["member"]).name if team.get(x["member"]) else x["member"])
+                 if x.get("member") else None} for x in schedules.list_all(cfg)]
 
     @app.patch("/api/schedules/{sched_id}")
     def edit_schedule(sched_id: str, payload: dict = Body(...)):
-        allowed = {k: payload[k] for k in ("paused", "name", "instruction", "every_minutes", "at", "days", "between")
+        allowed = {k: payload[k] for k in ("paused", "name", "instruction", "every_minutes", "at", "days", "between", "member",
+                                                 "on_slack_message")
                    if k in payload}
         try:
             s = schedules.update(state.config(), sched_id, **allowed)
@@ -770,10 +928,80 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                     found[it["id"]] = {"category": it["category"], "owner": it.get("owner") or "",
                                        "reason": it.get("reason") or "", "sorted": now()}
             triage_store.update(lambda d: d["items"].update(found))
-            return {"sorted": len(found)}
+            by_id = {m.get("id"): m for m in msgs}
+            added = followups.add([email_item(by_id[i], f["reason"]) for i, f in found.items()
+                                   if f["category"] == "reply" and i in by_id])
+            return {"sorted": len(found), "drafts": draft_replies(cfg, added)}
 
         return state.start_job("triage", go, label="Inbox sorting", fixable=True,
                                request="Sort the unread emails into needs a reply, FYI, or ignore.")
+
+    # -- follow-ups (Needs you) ------------------------------------------------
+
+    def followup_or_404(fid: str) -> dict[str, Any]:
+        it = followups.get(fid)
+        if not it or it["status"] != "open":
+            bad("That follow-up has already been dealt with.", 404)
+        return it
+
+    def reply_fields(payload: dict) -> tuple[list[str], str, str]:
+        to = [str(x).strip() for x in (payload.get("to") or []) if str(x).strip()]
+        subject, body = str(payload.get("subject") or "").strip(), str(payload.get("body") or "").strip()
+        if not to or not body:
+            bad("A reply needs someone to send it to and some text.")
+        return to, subject, body
+
+    @app.get("/api/followups")
+    def list_followups():
+        return list(reversed(followups.open()))
+
+    @app.post("/api/followups/{fid}")
+    def close_followup(fid: str, payload: dict = Body(default={})):
+        followup_or_404(fid)
+        status = "dismissed" if payload.get("action") == "dismiss" else "done"
+        return followups.close(fid, status)
+
+    @app.put("/api/followups/{fid}/draft")
+    def save_followup_draft(fid: str, payload: dict = Body(...)):
+        followup_or_404(fid)
+        to, subject, body = reply_fields(payload)
+        return followups.update(fid, draft={"to": to, "subject": subject, "body": body})
+
+    def mail_action(tool_name: str, it: dict[str, Any], payload: dict) -> dict[str, Any]:
+        """Send or save the reply as a person would, through the email connection's own action."""
+        to, subject, body = reply_fields(payload)
+        t = registry().get(tool_name)
+        if not t:
+            bad("Email isn't connected. Connect it in Settings → Connections.")
+        mail = it.get("email") or {}
+        args: dict[str, Any] = {"to": to, "subject": subject, "body": body}
+        props = (t.input_schema or {}).get("properties", {})
+        if mail.get("id") and "reply_to_id" in props:
+            args["reply_to_id"] = mail["id"]
+        if mail.get("account") and "account" in props:
+            args["account"] = mail["account"]
+        try:
+            t.run(args)
+        except Exception as e:
+            bad(friendly_error(e))
+        person_audit(tool_name, {"to": to, "subject": subject})
+        return followups.close(it["id"])
+
+    @app.post("/api/followups/{fid}/send")
+    def send_followup(fid: str, payload: dict = Body(...)):
+        return mail_action("send_email", followup_or_404(fid), payload)
+
+    @app.post("/api/followups/{fid}/gmail-draft")
+    def gmail_draft_followup(fid: str, payload: dict = Body(...)):
+        return mail_action("draft_email", followup_or_404(fid), payload)
+
+    @app.post("/api/followups/{fid}/redraft")
+    def redraft_followup(fid: str):
+        it = followup_or_404(fid)
+        if not it.get("email"):
+            bad("Only an email follow-up has a reply to draft.")
+        cfg = state.config()
+        return state.start_job("followup-draft", lambda: {"drafted": draft_replies(cfg, [it])})
 
     # -- settings --------------------------------------------------------------
 
@@ -790,6 +1018,12 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 tools.append(t)
         if any(i.name == "faq" for i in cfg.integrations):
             tools.append(REPLY_TOOL)
+        from gabe.app import HIRE
+        from gabe.schedules import schedule_tools
+        have = {t.name for t in tools}
+        if HIRE not in have:  # so "Adds a new agent" has a rule to set
+            tools.append(Tool(HIRE, "", {}, lambda **k: None, Risk.WRITE, "team", ask_first=True))
+        tools += [t for t in schedule_tools(cfg, created_by=cfg.assistant_name) if t.name not in have]
         for t in tools:
             source = "tool" if t.name in tools_cfg else "integration" if t.integration in integ_cfg else "default"
             rows.append({"name": t.name, "risk": t.risk.value, "integration": t.integration,
@@ -821,12 +1055,17 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 entry["settings"] = {}
                 entry["servers"] = [
                     {"name": name, **live.get(name, {"state": "error", "error": "not connected", "tools": 0,
-                                                     "transport": "http" if (s or {}).get("url") else "stdio"})}
+                                                     "transport": "http" if (s or {}).get("url") else "stdio"}),
+                     "oauth": (s or {}).get("auth") == "oauth"}
                     for name, s in sorted((spec.settings.get("servers") or {}).items())
                 ]
             integrations.append(entry)
         provider = {k: v for k, v in (cfg.provider or {}).items() if "key" not in k.lower()}
         provider["key_set"] = bool(os.environ.get("ANTHROPIC_API_KEY"))
+        try:
+            models = models_settings(cfg)
+        except ValueError as e:  # e.g. two providers with one name: show it, don't break Settings
+            models = {"providers": [], "gabe": "", "tiers": {}, "pricing": {}, "error": str(e)}
         usage_days = state.usage.load()["days"]
         return {
             "assistant_name": cfg.assistant_name,
@@ -840,9 +1079,11 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 "defaults": {r.value: d.value for r, d in Policy.from_config(cfg.policy).defaults.items()},
                 "tools": rules,
                 "integrations": (raw.get("policy") or {}).get("integrations") or {},
+                "exceptions": (raw.get("policy") or {}).get("exceptions") or [],
             },
             "all_tools": team_skills(cfg),
             "provider": provider,
+            "models": models,
             "integrations": integrations,
             "playbooks": playbooks,
             "usage": [{"date": k, **v} for k, v in sorted(usage_days.items(), reverse=True)[:30]],
@@ -915,6 +1156,36 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         person_audit("edit_settings", {"section": "policy"})
         return settings()
 
+    @app.post("/api/settings/exceptions")
+    def add_exception(payload: dict = Body(...)):
+        agent, tool_name = str(payload.get("agent") or ""), str(payload.get("tool") or "")
+        who = people({"to": payload.get("people") or []})
+        if not agent or not tool_name or not who:
+            bad("Say which agent, action and people this is for.")
+
+        def fn(raw):
+            p = raw.setdefault("policy", {}) or {}
+            ex = [e for e in p.get("exceptions") or []
+                  if not (e.get("agent") == agent and e.get("tool") == tool_name and set(e.get("people") or []) <= set(who))]
+            ex.append({"id": new_id(), "agent": agent, "tool": tool_name, "people": who})
+            p["exceptions"] = ex
+            raw["policy"] = p
+
+        state.edit_config(fn)
+        person_audit("edit_settings", {"section": "stop asking", "agent": agent, "action": tool_name})
+        return settings()
+
+    @app.delete("/api/settings/exceptions/{eid}")
+    def remove_exception(eid: str):
+        def fn(raw):
+            p = raw.get("policy") or {}
+            p["exceptions"] = [e for e in p.get("exceptions") or [] if e.get("id") != eid]
+            if not p["exceptions"]:
+                del p["exceptions"]
+        state.edit_config(fn)
+        person_audit("edit_settings", {"section": "stop asking", "removed": eid})
+        return settings()
+
     @app.post("/api/claude-code/open")
     def open_claude_code():
         """A Terminal running Claude Code in the config folder, to change this installation."""
@@ -929,6 +1200,41 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         person_audit("open_claude_code", {"folder": str(cfg.root)})
         return {"ok": True}
 
+    # -- first run -------------------------------------------------------------------
+
+    def model_has_key() -> bool:
+        cfg = state.config()
+        return model_ready(cfg.provider, cfg.providers)
+
+    def key_arrived() -> None:
+        """Work that waits for the model (resumed runs, jobs, Slack, the brief) can start."""
+        if resume_when is not None and model_has_key():
+            resume_when.set()
+
+    @app.get("/api/setup")
+    def setup():
+        checking = keys_loaded is not None and not keys_loaded.is_set()
+        return {"checking": checking, "needs_key": not checking and not model_has_key()}
+
+    @app.post("/api/setup/key")
+    def setup_key(payload: dict = Body(...)):
+        """The welcome screen: check the key works, then keep it in the keychain."""
+        key = str(payload.get("key", "")).strip()
+        if len(key) < 20 or any(c.isspace() for c in key):
+            bad("That doesn't look like an API key.")
+        cfg = state.config()
+        where = own_key_env(cfg.provider, cfg.providers)
+        if where is None:
+            bad("Gabe's model doesn't take a key. Check Settings → Advanced.")
+        env, spec = where
+        if spec.get("kind", "anthropic") == "anthropic":
+            check_anthropic_key(key, spec.get("base_url"))
+        store_key(env, key)
+        state.sessions.reset_idle()
+        key_arrived()
+        person_audit("edit_settings", {"section": "model", "action": "api key set (welcome)"})
+        return setup()
+
     @app.put("/api/settings/api-key")
     def save_api_key(payload: dict = Body(...)):
         """Store the model API key in the OS keychain (desktop app)."""
@@ -942,8 +1248,189 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         except Exception as e:
             bad(f"Couldn't save the key to the keychain: {e}")
         state.sessions.reset_idle()  # rebuild agents so they pick up the new key
+        key_arrived()
         person_audit("edit_settings", {"section": "model", "action": "api key " + ("set" if key else "removed")})
         return {"key_set": bool(key)}
+
+    # -- providers and models ------------------------------------------------------
+    # Several providers at once; Gabe's own model and each tier can be on any of them.
+
+    from gabe.providers import (KINDS, all_specs, has_key, key_env, main_name, model_ready, own_key_env, own_model,
+                                split_ref, tier_models)
+
+    def models_settings(cfg) -> dict:
+        main = main_name(cfg.provider)
+        rows = []
+        for name, spec in all_specs(cfg.provider, cfg.providers).items():
+            rows.append({
+                "name": name, "kind": spec.get("kind", "anthropic"), "main": name == main,
+                "base_url": spec.get("base_url") or "", "key_set": has_key(spec),
+                "max_tokens_param": spec.get("max_tokens_param") or "max_tokens",
+            })
+        tiers = tier_models(cfg.provider, cfg.providers)
+        return {"providers": rows, "gabe": own_model(cfg.provider, cfg.providers),
+                "tiers": {t: tiers.get(t, "") for t in MODEL_TIERS}, "pricing": cfg.pricing or {}}
+
+    def store_key(env: str, value: str | None) -> None:
+        try:
+            from gabe.desktop import set_secret
+
+            set_secret(env, value)
+        except Exception:
+            if desktop:
+                bad("Couldn't save the key to the keychain.")
+            if value:  # browser/dev mode without a keychain: this run only
+                os.environ[env] = value
+            else:
+                os.environ.pop(env, None)
+
+    def models_in_use(raw: dict) -> dict[str, str]:
+        """What uses a provider: Gabe's model, the tiers, the FAQ bot. ref → who."""
+        p = raw.get("provider") or {"kind": "anthropic"}
+        out = {str(p.get("model") or ""): "Gabe"}
+        for tier, ref in (p.get("tiers") or {}).items():
+            out.setdefault(str(ref), tier)
+        for spec in raw.get("integrations") or []:
+            if isinstance(spec, dict) and spec.get("name") == "faq" and (spec.get("settings") or {}).get("model"):
+                out.setdefault(str(spec["settings"]["model"]), "FAQ bot")
+        return out
+
+    @app.put("/api/settings/models")
+    def save_models(payload: dict = Body(...)):
+        """Gabe's own model and the model behind each tier, each "<provider>:<model>"."""
+        cfg = state.config()
+        specs = all_specs(cfg.provider, cfg.providers)
+        main = main_name(cfg.provider)
+
+        def check(ref: Any, what: str) -> str:
+            ref = str(ref or "").strip()
+            name, model = split_ref(ref, specs, main)
+            if not model.strip() or model != model.strip():
+                bad(f"Pick a model for {what}.")
+            # Stored bare on the main provider (as before), qualified on any other.
+            return model if name == main else f"{name}:{model}"
+
+        tiers = payload.get("tiers") or {}
+        unknown = sorted(set(tiers) - set(MODEL_TIERS))
+        if unknown:
+            bad(f"Unknown tier: {', '.join(unknown)}.")
+        new_tiers = {t: check(ref, t.capitalize()) for t, ref in tiers.items() if str(ref or "").strip()}
+        gabe = check(payload["gabe"], cfg.assistant_name) if payload.get("gabe") else None
+
+        def fn(raw):
+            p = raw.setdefault("provider", {"kind": "anthropic"}) or {"kind": "anthropic"}
+            if gabe:
+                p["model"] = gabe
+            if "tiers" in payload:
+                p["tiers"] = new_tiers
+            raw["provider"] = p
+
+        state.edit_config(fn)
+        state.sessions.reset_idle()
+        person_audit("edit_settings", {"section": "model", "action": "models", "gabe": gabe, "tiers": new_tiers})
+        return settings()
+
+    PROVIDER_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+    @app.put("/api/settings/providers/{name}")
+    def save_provider(name: str, payload: dict = Body(...)):
+        """Add or change a provider. Its key goes in the keychain; gabe.yaml gets ${NAME_API_KEY}."""
+        cfg = state.config()
+        main = main_name(cfg.provider)
+        kind = str(payload.get("kind") or "openai_compatible")
+        if kind not in KINDS:
+            bad(f"Kind must be one of: {', '.join(KINDS)}.")
+        key = payload.get("key")
+        key = None if key is None else str(key).strip()
+        if key and any(c.isspace() for c in key):
+            bad("That doesn't look like an API key.")
+        if name == main:
+            # The main provider is set up in gabe.yaml; here only its key changes.
+            env = "ANTHROPIC_API_KEY" if kind == "anthropic" and not (cfg.provider or {}).get("api_key") else None
+            if env is None:
+                bad("Change the main provider in gabe.yaml.")
+            if key is not None:
+                store_key(env, key or None)
+                state.sessions.reset_idle()
+                key_arrived()
+                person_audit("edit_settings", {"section": "model", "action": f"{name} key " + ("set" if key else "removed")})
+            return settings()
+        if not PROVIDER_NAME.fullmatch(name):
+            bad("Names are lower case letters, digits, - and _, starting with a letter.")
+        base_url = str(payload.get("base_url") or "").strip().rstrip("/")
+        if kind == "openai_compatible" and not re.fullmatch(r"https?://\S+", base_url):
+            bad("Give the server's address, e.g. https://api.openai.com/v1.")
+        env = key_env(name)
+        spec = {"kind": kind}
+        if base_url:
+            spec["base_url"] = base_url
+        needs_key = payload.get("needs_key", True)
+        if needs_key:
+            spec["api_key"] = "${" + env + "}"
+        if kind == "openai_compatible" and payload.get("max_tokens_param") == "max_completion_tokens":
+            spec["max_tokens_param"] = "max_completion_tokens"
+        if kind == "anthropic":
+            spec["refusal_fallback"] = not base_url  # the server-side fallback is Anthropic's own
+        if key is not None:
+            store_key(env, (key or None) if needs_key else None)
+
+        def fn(raw):
+            providers = raw.setdefault("providers", {}) or {}
+            old = providers.get(name) or {}
+            # Settings people added by hand (headers, extra_body, max_tokens…) stay.
+            keep = {k: v for k, v in old.items() if k not in ("kind", "base_url", "api_key", "max_tokens_param",
+                                                               "refusal_fallback")}
+            providers[name] = {**spec, **keep}
+            raw["providers"] = providers
+
+        state.edit_config(fn)
+        state.sessions.reset_idle()
+        key_arrived()
+        person_audit("edit_settings", {"section": "model", "action": f"provider {name} saved",
+                                       "kind": kind, "base_url": base_url})
+        return settings()
+
+    @app.delete("/api/settings/providers/{name}")
+    def delete_provider(name: str):
+        cfg = state.config()
+        if name == main_name(cfg.provider):
+            bad("The main provider can't be removed.")
+        if name not in (cfg.providers or {}):
+            raise HTTPException(404, "No such provider.")
+        used = [who for ref, who in models_in_use(state.raw_config()).items() if ref.startswith(name + ":")]
+        if used:
+            bad(f"{', '.join(used)} still use{'s' if len(used) == 1 else ''} {name}. Pick other models first.")
+
+        def fn(raw):
+            providers = raw.get("providers") or {}
+            providers.pop(name, None)
+            if providers:
+                raw["providers"] = providers
+            else:
+                raw.pop("providers", None)
+
+        state.edit_config(fn)
+        try:
+            store_key(key_env(name), None)
+        except HTTPException:
+            pass  # the provider is gone either way; a stale keychain entry does no harm
+        person_audit("edit_settings", {"section": "model", "action": f"provider {name} removed"})
+        return settings()
+
+    @app.get("/api/settings/providers/{name}/models")
+    def provider_models(name: str):
+        """The models a provider offers. Doubles as a check that its address and key work."""
+        cfg = state.config()
+        router = cfg.make_provider()
+        try:
+            ids = router.backend(name).list_models()
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            if type(e).__name__ in ("APIConnectionError", "ConnectError", "ConnectTimeout", "ReadTimeout"):
+                bad(f"Couldn't reach {name}. Check its address and that it's running.")
+            bad(friendly_error(e))
+        return {"models": ids}
 
     # -- updates -----------------------------------------------------------------
 
@@ -966,15 +1453,43 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
 
     @app.put("/api/updates/settings")
     def update_settings(payload: dict = Body(...)):
+        channel = payload.get("channel")
+        if channel is not None and channel not in CHANNELS:
+            bad("Unknown update channel.")
+
         def fn(raw):
             u = raw.setdefault("updates", {}) or {}
             if "auto" in payload:
                 u["auto"] = bool(payload["auto"])
+            if channel:
+                u["channel"] = channel
             raw["updates"] = u
 
         state.edit_config(fn)
-        person_audit("edit_settings", {"section": "updates"})
-        return updater.public()
+        person_audit("edit_settings", {"section": "updates", **({"channel": channel} if channel else {})})
+        return updater.check() if channel and updater.kind != "package" else updater.public()
+
+    # -- this computer -------------------------------------------------------------
+
+    @app.get("/api/settings/login-item")
+    def get_login_item():
+        from gabe import login_item
+
+        ok = login_item.supported()
+        return {"supported": ok, "enabled": ok and login_item.is_enabled()}
+
+    @app.put("/api/settings/login-item")
+    def put_login_item(payload: dict = Body(...)):
+        from gabe import login_item
+
+        if not login_item.supported():
+            bad("Only the installed app can open at sign-in.")
+        try:
+            login_item.set_enabled(bool(payload.get("enabled")))
+        except Exception as e:
+            bad(f"Couldn't change that: {e}")
+        person_audit("edit_settings", {"section": "login_item", "enabled": bool(payload.get("enabled"))})
+        return get_login_item()
 
     @app.put("/api/updates/token")
     def update_token(payload: dict = Body(...)):
@@ -1163,6 +1678,86 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         person_audit("edit_settings", {"section": "calendar", "action": "disconnect", "address": address})
         return {"ok": True}
 
+    # -- MCP servers that sign in with OAuth (Granola) -----------------------------
+
+    # Reading meetings runs freely; edits to notes ask (Granola marks which is which).
+    GRANOLA = {"url": "https://mcp.granola.ai/mcp", "auth": "oauth", "trust_annotations": True,
+               "exclude": ["sign_out", "give_feedback"]}
+
+    def mcp_server_spec(name: str) -> dict[str, Any] | None:
+        spec = next((i for i in state.config().integrations if i.name == "mcp"), None)
+        return ((spec.settings.get("servers") or {}).get(name) or None) if spec else None
+
+    def add_mcp_server(name: str, server: dict[str, Any]) -> None:
+        def fn(raw):
+            items = raw.setdefault("integrations", [])
+            for i, it in enumerate(items):
+                if it == "mcp":
+                    items[i] = it = {"name": "mcp"}
+                if isinstance(it, dict) and it.get("name") == "mcp":
+                    break
+            else:
+                it = {"name": "mcp"}
+                items.append(it)
+            settings = it.get("settings") or {}
+            it["settings"] = settings
+            servers = settings.get("servers") or {}
+            settings["servers"] = servers
+            servers.setdefault(name, dict(server))
+        state.edit_config(fn)
+
+    def mcp_store(name: str) -> Path:
+        from gabe.integrations import mcp as mcp_integration
+        from gabe.integrations.mcp_oauth import store_path
+
+        cfg = state.config()
+        return store_path(mcp_integration.oauth_dir(IntegrationContext("mcp", {}, cfg.data_dir, cfg)), name)
+
+    def refresh_mcp(name: str) -> None:
+        from gabe.integrations import mcp as mcp_integration
+
+        try:
+            mcp_integration.manager().reconnect(name)
+        except RuntimeError:
+            pass
+        registry()  # registers the server's tools and updates its status
+
+    @app.post("/api/settings/mcp/{name}/sign-in")
+    def mcp_sign_in(name: str):
+        """Sign in to an `auth: oauth` MCP server in the browser. Granola is added first if needed."""
+        if name == "granola" and mcp_server_spec(name) is None:
+            add_mcp_server(name, GRANOLA)
+            person_audit("edit_settings", {"section": "connections", "action": "add", "server": name})
+        spec = mcp_server_spec(name)
+        if not spec or spec.get("auth") != "oauth" or not spec.get("url"):
+            bad("That service doesn't sign in this way.")
+        from gabe.integrations.mcp import expand
+        from gabe.integrations.mcp_oauth import sign_in
+
+        url, path = expand(spec["url"]), mcp_store(name)
+
+        def go():
+            import asyncio
+
+            tools = asyncio.run(sign_in(url, path))
+            refresh_mcp(name)
+            person_audit("edit_settings", {"section": "connections", "action": "connect", "server": name})
+            return {"tools": len(tools)}
+
+        return state.start_job(f"mcp-{name}", go, label=f"{name.capitalize()} connection")
+
+    @app.post("/api/settings/mcp/{name}/sign-out")
+    def mcp_sign_out(name: str):
+        spec = mcp_server_spec(name)
+        if not spec or spec.get("auth") != "oauth":
+            bad("That service doesn't sign in this way.")
+        from gabe.integrations.mcp_oauth import sign_out
+
+        sign_out(mcp_store(name))
+        refresh_mcp(name)
+        person_audit("edit_settings", {"section": "connections", "action": "disconnect", "server": name})
+        return {"ok": True}
+
     def playbook_path(name: str) -> Path:
         cfg = state.config()
         if not cfg.playbooks_dir:
@@ -1199,9 +1794,10 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
     # Documents in the FAQ folder (config/faq/), the Slack connection and what customers asked.
 
     from gabe.faq.answer import FaqResponder
+    from gabe.faq.learn import Followups, add_team_answer
     from gabe.faq.library import FaqLibrary
     from gabe.faq.settings import ANSWER_MODES, APP_TOKEN_ENV, BOT_TOKEN_ENV, FaqSettings, SlackSettings
-    from gabe.faq.slack import MANIFEST, question_log
+    from gabe.faq.slack import MANIFEST, faq_tokens, question_log, slack_error
 
     def faq_settings() -> FaqSettings:
         s = FaqSettings.from_config(state.config())
@@ -1226,9 +1822,15 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             items.append(entry)
         state.edit_config(edit)
 
-    def resync_slack() -> None:
+    def resync(service) -> None:
         if run_slack:
-            threading.Thread(target=slack.sync, daemon=True, name="slack-faq-sync").start()
+            threading.Thread(target=service.sync, daemon=True, name="slack-sync").start()
+
+    def faq_questions(cfg) -> list[dict[str, Any]]:
+        """The latest questions, each with any team replies in its thread and the answer a person
+        wrote here."""
+        followups = Followups(cfg.data_dir).all()
+        return [{**q, **followups.get(q.get("id"), {})} for q in question_log(cfg).recent(100)]
 
     @app.get("/api/faq")
     def faq():
@@ -1236,9 +1838,6 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         s = FaqSettings.from_config(cfg)
         if s is None:
             return {"enabled": False}
-        manifest = json.loads(json.dumps(MANIFEST))
-        manifest["display_information"]["name"] = cfg.assistant_name
-        manifest["features"]["bot_user"]["display_name"] = cfg.assistant_name
         sl = s.slack
         return {
             "enabled": True,
@@ -1250,8 +1849,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                      | {"bot_token_set": bool(sl.bot_token), "app_token_set": bool(sl.app_token)},
             "status": slack.status(),
             "reply_rule": Policy.from_config(cfg.policy).decide(REPLY_TOOL).value,
-            "questions": question_log(cfg).recent(100),
-            "manifest": json.dumps(manifest, indent=2),
+            "questions": faq_questions(cfg),
+            "manifest": json.dumps(MANIFEST, indent=2),
             "desktop": desktop,
         }
 
@@ -1313,6 +1912,60 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         except Exception as e:
             bad(friendly_error(e), 502)
 
+    @app.post("/api/faq/questions/{qid}/answer")
+    def faq_answer(qid: str, payload: dict = Body(...)):
+        """A person answers a question the bot couldn't: the answer is saved to the FAQ (Team
+        answers), posted in the customer's thread, or both. Posting is the person's own act, so it
+        doesn't wait for approval, but a rule that blocks answers on Slack still blocks it."""
+        cfg = state.config()
+        settings = faq_settings()
+        q = question_log(cfg).find(qid)
+        if q is None:
+            bad("That question isn't in the log any more.", 404)
+        question = str(payload.get("question") or q.get("text") or "").strip()
+        answer = str(payload.get("answer") or "").strip()
+        reply, save = bool(payload.get("reply")), bool(payload.get("save"))
+        if not answer:
+            bad("Write the answer first.")
+        if not (reply or save):
+            bad("Choose where the answer goes.")
+        bot = None
+        if reply:
+            if Policy.from_config(cfg.policy).decide(REPLY_TOOL) is Decision.DENY:
+                bad("Your approval rules block answers on Slack.", 409)
+            try:
+                bot = slack.bot()
+            except RuntimeError:
+                bad("Slack isn't connected.", 409)
+        followups = Followups(cfg.data_dir)
+        doc = None
+        if save:
+            try:
+                doc = add_team_answer(settings.folder, question, answer)
+            except ValueError as e:
+                bad(str(e))
+            person_audit("add_faq_entry", {"document": doc, "question": question, "answer": answer})
+        if bot is not None:
+            args = {"channel": q.get("channel_name", ""), "question": q.get("text", ""), "reply": answer}
+            try:
+                bot.post_answer(q, answer)
+            except Exception as e:
+                log.warning("couldn't post an answer in Slack: %s", e)
+                state.audit().record(agent=PERSON, tool=REPLY_TOOL.name, input=args, outcome="error", error=True)
+                if doc:
+                    followups.resolve(qid, question=question, answer=answer, saved=True, document=doc, by=PERSON)
+                bad(("Saved to the FAQ, but it wasn't posted. " if doc else "") + slack_error(e), 502)
+            person_audit(REPLY_TOOL.name, args)
+        followups.resolve(qid, question=question, answer=answer, posted=bot is not None, saved=bool(doc),
+                          document=doc, by=PERSON)
+
+        def close(d):  # the task the bot made for this question, if any
+            for t in d["tasks"]:
+                if t.get("faq_question") == qid and t.get("status") in ("open", "in_progress", "blocked"):
+                    t["status"] = "done"
+        tasks_store().update(close)
+        return faq()
+
     @app.get("/api/faq/channels")
     def faq_channels():
         """The channels the Slack bot can see, and which ones it's in."""
@@ -1372,14 +2025,14 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 joined = slack.bot().join(new.channels)  # so it sees the questions asked there
             except Exception as e:
                 log.warning("couldn't join Slack channels: %s", e)
-        resync_slack()
+        resync(slack)
         return {**faq(), "joined": joined}
 
-    @app.put("/api/faq/tokens")
-    def faq_tokens(payload: dict = Body(...)):
-        """Slack tokens go in the OS keychain (desktop app), never in gabe.yaml."""
+    def save_bot_tokens(payload: dict, section: str, envs: tuple[str, str], service) -> None:
+        """A Slack app's bot and app tokens go in the OS keychain (desktop app), never in gabe.yaml.
+        The FAQ bot and Gabe in Slack each have their own app, so their own pair (`envs`)."""
         changes = {}
-        for field_name, env, prefix in (("bot_token", BOT_TOKEN_ENV, "xoxb-"), ("app_token", APP_TOKEN_ENV, "xapp-")):
+        for field_name, env, prefix in (("bot_token", envs[0], "xoxb-"), ("app_token", envs[1], "xapp-")):
             if field_name not in payload:
                 continue
             value = str(payload.get(field_name) or "").strip()
@@ -1398,10 +2051,164 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                     os.environ[env] = value
                 else:
                     os.environ.pop(env, None)
-        person_audit("edit_settings", {"section": "faq", "action": "slack tokens " + ", ".join(
-            f"{k.split('_')[1].lower()} {'set' if v else 'removed'}" for k, v in changes.items())})
-        resync_slack()
+        person_audit("edit_settings", {"section": section, "action": "slack tokens " + ", ".join(
+            f"{'bot' if k == envs[0] else 'app'} {'set' if v else 'removed'}" for k, v in changes.items())})
+        resync(service)
+
+    @app.put("/api/faq/tokens")
+    def faq_tokens(payload: dict = Body(...)):
+        save_bot_tokens(payload, "faq", (BOT_TOKEN_ENV, APP_TOKEN_ENV), slack)
         return faq()
+
+    # -- the user's own Slack (gabe/slack_watch.py) -----------------------------------
+
+    from gabe import slack_watch as sw
+
+    def edit_slack(fn) -> None:
+        """Change the slack integration's settings in gabe.yaml (adding it if needed)."""
+        def edit(raw):
+            items = raw.setdefault("integrations", []) or []
+            raw["integrations"] = items
+            for i, it in enumerate(items):
+                if it == sw.INTEGRATION or (isinstance(it, dict) and it.get("name") == sw.INTEGRATION):
+                    if not isinstance(it, dict):
+                        it = items[i] = {"name": sw.INTEGRATION, "settings": {}}
+                    it["settings"] = it.get("settings") or {}
+                    fn(it["settings"])
+                    return
+            entry = {"name": sw.INTEGRATION, "settings": {}}
+            fn(entry["settings"])
+            items.append(entry)
+        state.edit_config(edit)
+
+    @app.get("/api/slack")
+    def slack_info():
+        cfg = state.config()
+        s = sw.WatchSettings.from_config(cfg)
+        from gabe.slack_chat import assistant_tokens, manifest as gabe_manifest
+
+        manifest = gabe_manifest(cfg.assistant_name)
+        bot_token, app_token = assistant_tokens(cfg)
+        out = {"enabled": s is not None, "manifest": json.dumps(manifest, indent=2), "desktop": desktop,
+               "status": slack_watch.status(),
+               "task_rule": Policy.from_config(cfg.policy).decide(sw.NOTE_TOOL).value,
+               "chat": ChatSettings.from_config(cfg).to_dict(), "owner": slack_watch.owner_id(),
+               "bot": {"status": slack_chat.status(), "bot_token_set": bool(bot_token), "app_token_set": bool(app_token)}}
+        if s is not None:
+            out.update(settings=s.to_dict(), token_set=bool(s.user_token),
+                       recent=[{k: m[k] for k in ("ts", "where", "who", "text", "mine")}
+                               for m in sw.recent_messages(cfg, 24)[-30:]][::-1])
+        return out
+
+    @app.post("/api/slack/enable")
+    def slack_enable():
+        if sw.WatchSettings.from_config(state.config()) is None:
+            edit_slack(lambda st: st.update(sw.WatchSettings().to_dict()))
+            person_audit("edit_settings", {"section": "slack", "action": "turned on"})
+        return slack_info()
+
+    @app.put("/api/slack/settings")
+    def slack_save(payload: dict = Body(...)):
+        current = sw.WatchSettings.from_config(state.config())
+        if current is None:
+            bad("Slack isn't turned on.", 409)
+        try:
+            every = int(payload.get("every_minutes", current.every_minutes))
+        except (TypeError, ValueError):
+            bad("Minutes must be a number.")
+        if every < 5:
+            bad("Check at most every 5 minutes.")
+        model = str(payload.get("model", current.model))
+        if model not in ("haiku", "sonnet", "opus"):
+            bad("Unknown model.")
+        new = sw.WatchSettings(
+            direct_messages=bool(payload.get("direct_messages", current.direct_messages)),
+            channels=[str(c).strip() for c in payload.get("channels", current.channels) if str(c).strip()],
+            every_minutes=every,
+            note_tasks=bool(payload.get("note_tasks", current.note_tasks)),
+            task_owner=str(payload.get("task_owner", current.task_owner)).strip(),
+            model=model,
+        )
+        edit_slack(lambda st: st.update(new.to_dict()))
+        person_audit("edit_settings", {"section": "slack"})
+        return slack_info()
+
+    @app.put("/api/slack/token")
+    def slack_token(payload: dict = Body(...)):
+        """The user token goes in the OS keychain (desktop app), never in gabe.yaml."""
+        value = str(payload.get("user_token") or "").strip()
+        if value and (not value.startswith("xoxp-") or any(c.isspace() for c in value)):
+            bad("The user token starts with xoxp-")
+        try:
+            from gabe.desktop import set_secret
+
+            set_secret(sw.USER_TOKEN_ENV, value or None)
+        except Exception:
+            if desktop:
+                bad("Couldn't save the token to the keychain.")
+            if value:  # browser/dev mode without a keychain: this run only
+                os.environ[sw.USER_TOKEN_ENV] = value
+            else:
+                os.environ.pop(sw.USER_TOKEN_ENV, None)
+        person_audit("edit_settings", {"section": "slack", "action": f"user token {'set' if value else 'removed'}"})
+        if value:
+            threading.Thread(target=lambda: slack_watch.tick(force=True), daemon=True, name="slack-watch-now").start()
+        resync(slack_chat)  # the user's message events come over Gabe's connection
+        return slack_info()
+
+    @app.put("/api/slack/chat")
+    def slack_chat_save(payload: dict = Body(...)):
+        """Who can talk to Gabe in Slack, and where."""
+        if sw.WatchSettings.from_config(state.config()) is None:
+            bad("Slack isn't turned on.", 409)
+        current = ChatSettings.from_config(state.config())
+        new = ChatSettings.from_dict({**current.to_dict(), **{k: payload[k] for k in ("enabled", "people", "channels", "share", "approvals") if k in payload}})
+        bad_ids = [p for p in new.people if not re.fullmatch(r"[UW][A-Z0-9]{6,}", p)]
+        if bad_ids:
+            bad(f"Not a Slack member ID: {', '.join(bad_ids)}. Find it under a person's profile → ⋯ → Copy member ID.")
+        edit_slack(lambda st: st.update(chat=new.to_dict()))
+        person_audit("edit_settings", {"section": "slack", "action": "chat " + ("on" if new.enabled else "off")
+                                                    + (", share rules changed" if new.share != current.share else "")})
+        resync(slack_chat)
+        return slack_info()
+
+    @app.put("/api/slack/bot-tokens")
+    def slack_bot_tokens(payload: dict = Body(...)):
+        from gabe import slack_chat as sc
+
+        save_bot_tokens(payload, "slack", (sc.BOT_TOKEN_ENV, sc.APP_TOKEN_ENV), slack_chat)
+        return slack_info()
+
+    @app.post("/api/slack/connect")
+    def slack_connect(payload: dict = Body(...)):
+        """Gabe's Slack app in one paste: finds the bot (xoxb-), app (xapp-) and user (xoxp-)
+        tokens in whatever was pasted, in any order, and saves each where it belongs."""
+        from gabe import slack_chat as sc
+
+        text = str(payload.get("text") or "")
+        found = {kind: (re.findall(rf"\b{prefix}[A-Za-z0-9-]+", text) or [""])[-1]
+                 for kind, prefix in (("bot_token", "xoxb-"), ("app_token", "xapp-"), ("user_token", "xoxp-"))}
+        if not any(found.values()):
+            bad("No Slack tokens found. They start with xoxb-, xapp- or xoxp-.")
+        if sw.WatchSettings.from_config(state.config()) is None:
+            edit_slack(lambda st: st.update(sw.WatchSettings().to_dict()))
+        pair = {k: v for k, v in found.items() if k != "user_token" and v}
+        if pair:
+            save_bot_tokens(pair, "slack", (sc.BOT_TOKEN_ENV, sc.APP_TOKEN_ENV), slack_chat)
+        if found["user_token"]:
+            slack_token({"user_token": found["user_token"]})
+        return {**slack_info(), "saved": [k for k, v in found.items() if v]}
+
+    @app.post("/api/slack/scan")
+    def slack_scan():
+        """Check Slack now."""
+        if sw.WatchSettings.from_config(state.config()) is None:
+            bad("Slack isn't turned on.", 409)
+        result = slack_watch.tick(force=True)
+        st = slack_watch.status()
+        if result is None and st.get("state") == "error":
+            bad(st.get("error") or "Couldn't read Slack.", 502)
+        return slack_info()
 
     # -- agents ----------------------------------------------------------------
     # Gabe, the briefing writer and every team member (config/team.yaml), as one list.
@@ -1461,9 +2268,18 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         from gabe.providers import own_model, tier_models
         from gabe.usage import read_events
 
-        tier_of = {v: k for k, v in tier_models(cfg.provider).items()}
-        last_model = {e.get("agent"): e.get("model") for e in read_events(cfg.data_dir / "usage.jsonl")}
-        gabe_model = own_model(cfg.provider)
+        tiers = tier_models(cfg.provider, cfg.providers)
+        tier_of = {ref: t for t, ref in tiers.items()}
+        for t, ref in tiers.items():  # usage from before providers were recorded: bare model ids
+            tier_of.setdefault(ref.split(":", 1)[1], t)
+
+        def used_ref(e: dict) -> str | None:
+            if not e.get("model"):
+                return None
+            return f"{e['provider']}:{e['model']}" if e.get("provider") else e["model"]
+
+        last_model = {e.get("agent"): used_ref(e) for e in read_events(cfg.data_dir / "usage.jsonl")}
+        gabe_model = own_model(cfg.provider, cfg.providers)
         for r in rows:
             r["model_in_use"] = tier_of.get(gabe_model, gabe_model)
         for m in team.members:
@@ -1473,17 +2289,18 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                 "id": m.id, "name": m.name, "log_name": m.name, "kind": "member", "role": m.job,
                 "instructions": m.instructions, "tools": [t for t in (m.skills or all_tools) if t in all_tools] + (["delegate"] if team.reports(m.id) else []),
                 "all_tools": m.skills is None, "paused": not m.active, "held": m.active and not team.is_working(m.id),
-                "rules": {}, "reports_to": m.reports_to, "freedom": m.freedom, "model": m.model,
+                "rules": dict(m.rules), "reports_to": m.reports_to, "freedom": m.freedom, "model": m.model,
             })
         for r in rows:
             p = pol
             if r["kind"] == "member":
-                p = pol.restricted(FREEDOM_LEVELS[r["freedom"]].ceiling)
-            r["decisions"] = {}
+                p = team.get(r["id"]).policy(pol)
+            r["decisions"], r["company"] = {}, {}
             for name in r["tools"]:
                 t = reg.get(name) or (find_tool("delegate") if name == "delegate" else None)
                 if t:
                     r["decisions"][name] = "allow" if r["kind"] == "briefing" else p.decide(t).value
+                    r["company"][name] = pol.decide(t).value
         return rows
 
     def agent_or_404(cfg, aid: str) -> dict[str, Any]:
@@ -1538,7 +2355,8 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
                           "problems": sum(1 for i in items if i["outcome"] != "ok"), "total": len(items)}
         return {"day": day, "today": today_str(), "agents": rows, "timeline": timeline,
                 "request": state.job("agent_request"),
-                "freedom_levels": [{"key": f.key, "label": f.label, "explanation": f.explanation}
+                "freedom_levels": [{"key": f.key, "label": f.label, "explanation": f.explanation,
+                                    "ceiling": {r.value: d.value for r, d in f.ceiling.items()}}
                                    for f in FREEDOM_LEVELS.values()]}
 
     @app.post("/api/agents/{aid}/pause")
@@ -1589,6 +2407,10 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
         model = payload.get("model", existing.model if existing else None) or None
         if model is not None and model not in MODEL_TIERS:
             bad("Unknown model.")
+        rules = payload.get("rules", existing.rules if existing else {}) or {}
+        if any(v not in ("ask", "deny", "") for v in rules.values()):
+            bad("An agent's own rules can only be ask or never.")
+        rules = {k: v for k, v in rules.items() if v}
         return Member(
             id=existing.id if existing else make_id(str(payload.get("id") or name), {m.id for m in team.members}),
             name=name,
@@ -1596,6 +2418,7 @@ def create_app(config_path: str | Path, token: str | None = None, desktop: bool 
             instructions=str(payload.get("instructions", existing.instructions if existing else "")).strip(),
             reports_to=str(payload.get("reports_to", existing.reports_to if existing else CHIEF_ID)) or CHIEF_ID,
             skills=skills, freedom=freedom, active=existing.active if existing else True, model=model,
+            rules=rules,
         )
 
     @app.post("/api/agents")

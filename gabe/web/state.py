@@ -5,7 +5,9 @@ single-process deployment needs nothing else.
 Approvals: a chat run executes on a worker thread. When the policy says `ask`, the
 web approver records a pending approval and blocks that thread until a person decides
 in the app (approve, edit then approve, or reject with a note). Approvals still waiting
-when the server stops are marked expired on the next start; Gabe was told no.
+when the server stops are kept: the chat they came from is resumed on the next start, and
+when it asks for the same action again it picks up the waiting approval (or the decision a
+person made in the meantime). Anything the resumed run no longer needs is expired.
 """
 
 from __future__ import annotations
@@ -75,15 +77,22 @@ def friendly_error(e: BaseException) -> str:
         return text + (f"\n\nWhat it had so far:\n{e.partial}" if e.partial else "")
     if name == "AuthenticationError" or "api_key" in text.lower() or "auth" in name.lower():
         return (
-            "Gabe couldn't sign in to its AI model. The API key is missing or wrong. "
-            "Whoever set Gabe up needs to check the key (ANTHROPIC_API_KEY)."
+            "Gabe couldn't sign in to its AI model. The API key is missing or wrong: "
+            "check it in Settings → Advanced."
         )
     if name in ("APIConnectionError", "ConnectError", "ConnectTimeout"):
         return "Gabe couldn't reach its AI model. Check the internet connection, then try again."
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    if name == "HTTPStatusError" and status in (401, 403):  # an OpenAI-compatible provider
+        host = getattr(getattr(e, "request", None), "url", None)
+        return (f"Gabe couldn't sign in to {getattr(host, 'host', None) or 'an AI provider'}. Its API key is "
+                "missing or wrong: check it in Settings → Advanced.")
+    if name == "HTTPStatusError" and status == 429:
+        return "An AI provider Gabe uses is busy right now (rate limit). Wait a minute and try again."
     if name == "RateLimitError":
         return "Gabe's AI model is busy right now (rate limit). Wait a minute and try again."
     if "invalid_grant" in text or "Token has been expired" in text:
-        return "The Google sign-in has expired. Sign in with Google again in Settings (Email or Calendar), then try again."
+        return "The Google sign-in has expired. Sign in with Google again in Settings → Connections, then try again."
     return f"Something went wrong: {text or name}"
 
 
@@ -96,14 +105,20 @@ class ApprovalQueue:
         self.store = JsonStore(path, {"approvals": []})
         self._events: dict[str, threading.Event] = {}
         self._guard = threading.Lock()
-        # Anything still pending belongs to a run that died with the last server.
-        def expire(d):
+        # Pending approvals from a chat are carried over: that chat is resumed on start and asks
+        # again (see claim). Anything else still pending belonged to a run that died.
+        def carry(d):
             for a in d["approvals"]:
-                if a["status"] == "pending":
+                a.pop("carried", None)
+                if a["status"] != "pending":
+                    continue
+                if a.get("session_id"):
+                    a["carried"] = True
+                else:
                     a["status"] = "expired"
                     a["decided"] = now()
                     a["note"] = "The app closed before this was answered."
-        self.store.update(expire)
+        self.store.update(carry)
 
     def all(self) -> list[dict[str, Any]]:
         return sorted(self.store.load()["approvals"], key=lambda a: a["created"], reverse=True)
@@ -115,12 +130,50 @@ class ApprovalQueue:
         return sum(1 for a in self.store.load()["approvals"] if a["status"] == "pending")
 
     def create(self, **fields: Any) -> dict[str, Any]:
+        claimed = self._claim(fields) if fields.get("session_id") else None
+        if claimed:
+            return claimed
         rec = {"id": new_id(), "kind": "approval", "status": "pending", "created": now(), "decided": None,
                "note": "", "edited": False, **fields}
         with self._guard:
             self._events[rec["id"]] = threading.Event()
         self.store.update(lambda d: d["approvals"].append(rec))
         return rec
+
+    def _claim(self, fields: dict[str, Any]) -> dict[str, Any] | None:
+        """A resumed chat asking for something it was already waiting on before the restart
+        gets that approval back, decided or not, instead of a new one."""
+        kind = fields.get("kind", "approval")
+
+        def upd(d):
+            for a in d["approvals"]:
+                if (a.get("carried") and a.get("session_id") == fields["session_id"]
+                        and a.get("kind", "approval") == kind and a.get("tool") == fields.get("tool")):
+                    a.pop("carried")
+                    a["message_id"] = fields.get("message_id", a.get("message_id"))
+                    if a["status"] == "pending" and kind == "approval":
+                        a["args"] = fields.get("args", a["args"])
+                    return dict(a)
+            return None
+
+        with self._guard:
+            rec = self.store.update(upd)
+            if rec:
+                ev = self._events[rec["id"]] = threading.Event()
+                if rec["status"] != "pending":
+                    ev.set()
+        return rec
+
+    def release(self, session_id: str) -> None:
+        """A resumed chat finished without asking again: what it was waiting on isn't needed."""
+        def upd(d):
+            for a in d["approvals"]:
+                if a.get("carried") and a.get("session_id") == session_id:
+                    a.pop("carried")
+                    if a["status"] == "pending":
+                        a.update(status="expired", decided=now(),
+                                 note="Gabe didn't need this after the app restarted.")
+        self.store.update(upd)
 
     def wait(self, approval_id: str) -> dict[str, Any]:
         ev = self._events[approval_id]
@@ -130,8 +183,12 @@ class ApprovalQueue:
         return self.get(approval_id) or {"status": "rejected"}
 
     def is_live(self, approval_id: str) -> bool:
+        """True while a run is waiting on it, or will pick it up once its chat is resumed."""
         with self._guard:
-            return approval_id in self._events
+            if approval_id in self._events:
+                return True
+        rec = self.get(approval_id)
+        return bool(rec and rec.get("carried"))
 
     def answer(self, approval_id: str, text: str, by: str) -> dict:
         """Answer a question from Gabe or a bot; the waiting run carries on with it."""
@@ -292,6 +349,8 @@ class Sessions:
 
             def approver(tool: Tool, args: dict[str, Any]):
                 live = holder["live"]
+                if self.app.standing(live.asking_agent or cfg.assistant_name, tool.name, args):
+                    return True  # a person said "stop asking for these"
                 session = self._store(sid).load()
                 rec = self.app.approvals.create(
                     session_id=sid, message_id=live.message_id, session_title=session.get("title", ""),
@@ -304,6 +363,7 @@ class Sessions:
                     m["status"] = "waiting"
                     m["activity"].append({"kind": "approval", "approval_id": rec["id"], "tool": tool.name, "ts": now()})
                 self._patch_message(sid, live.message_id, waiting)
+                self.app.session_event(sid, "approval", {"message_id": live.message_id, "approval_id": rec["id"]})
                 decided = self.app.approvals.wait(rec["id"])
                 self._patch_message(sid, live.message_id, lambda m: m.update(status="working"))
                 if decided.get("status") == "approved":
@@ -327,6 +387,7 @@ class Sessions:
                     m["status"] = "waiting"
                     m["activity"].append({"kind": "approval", "approval_id": rec["id"], "tool": "ask_user", "ts": now()})
                 self._patch_message(sid, live.message_id, waiting)
+                self.app.session_event(sid, "question", {"message_id": live.message_id, "approval_id": rec["id"]})
                 answered = self.app.approvals.wait(rec["id"])
                 self._patch_message(sid, live.message_id, lambda m: m.update(status="working"))
                 if answered.get("status") == "answered":
@@ -393,8 +454,10 @@ class Sessions:
                 patch = {"text": friendly_error(e), "status": "error"}
             self._patch_message(sid, reply_id, lambda m: m.update(patch, ts=now()))
             self._store(sid).update(lambda s: s.update(status="idle"))
+            self.app.approvals.release(sid)
             live.running = False
             self.app.track("end", {"agent": root}, sid)
+            self.app.session_event(sid, "reply", {"message_id": reply_id, **patch})
             try:
                 self._announce(sid, root, prompt, reply_id, error)
             except Exception:  # an announcement must never break the run
@@ -421,6 +484,7 @@ class Sessions:
 
             def stop(text: str, m_id=mid, sid=sid):
                 self._patch_message(sid, m_id, lambda m: m.update(status="error", text=text, ts=now()))
+                self.app.approvals.release(sid)
 
             if not prompt:
                 stop("This reply was cut off when the Gabe app closed. Send your message again to continue.")
@@ -544,9 +608,20 @@ class WebState:
         self.resumed: list[dict[str, Any]] = []  # interrupted work picked up on this start
         self.jobs: dict[str, dict[str, Any]] = {}
         self.jobs_lock = threading.Lock()
+        self._slack_pending: dict[str, str] = {}  # schedule id -> why, for a run a busy job missed
         # Live view of who is doing what: agent log name -> {"working": n, "now": {...}, "session": id}
         self.live: dict[str, dict[str, Any]] = {}
         self.live_lock = threading.Lock()
+        # Called as (session id, kind, data) when a reply finishes ("reply") or starts waiting on a
+        # person ("approval", "question"). Slack chat uses it to post back where it was asked.
+        self.session_hooks: list[Callable[[str, str, dict[str, Any]], None]] = []
+
+    def session_event(self, sid: str, kind: str, data: dict[str, Any]) -> None:
+        for hook in list(self.session_hooks):
+            try:
+                hook(sid, kind, data)
+            except Exception:  # a listener must never break a run
+                log.exception("session hook failed on %s %s", kind, sid)
 
     def track(self, kind: str, data: dict[str, Any], sid: str | None = None) -> None:
         """Keep a small live picture of each agent from the agent loop's events.
@@ -610,6 +685,10 @@ class WebState:
             who = m.name if not m.active else next(x.name for x in team.chain(member) if not x.active)
             raise RuntimeError(f"{who} is paused. Resume it first.")
 
+
+    def standing(self, agent: str, tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        from gabe.policy import standing_match
+        return standing_match((self.config().policy or {}).get("exceptions") or [], agent, tool, args)
 
     def config(self) -> Config:
         return load_config(self.config_path)
@@ -692,6 +771,9 @@ class WebState:
         with its last run (say, waiting on an approval) skips this one."""
         cfg = self.config()
         started = []
+        if self._slack_pending and not cfg.paused:
+            pending, self._slack_pending = self._slack_pending, {}
+            self._run_slack_jobs(cfg, pending)
         for s in schedules.claim_due(cfg, at):
             if cfg.paused:
                 schedules.record_run(cfg, s["id"], None, ran=False)
@@ -703,13 +785,41 @@ class WebState:
                 schedules.record_run(cfg, s["id"], None, ran=False)
         return [x for x in started if x]
 
-    def run_schedule(self, s: dict[str, Any]) -> str | None:
+    def run_on_slack_message(self, messages: list[dict[str, Any]]) -> list[str]:
+        """New Slack messages from other people: run every job set to run on one. A job still busy
+        runs again once it's free (the recurring-jobs check retries it)."""
+        cfg = self.config()
+        if not messages:
+            return []
+        first = messages[0]
+        why = f"a new Slack message from {first.get('who', 'someone')} in {first.get('where', 'Slack')}"
+        if len(messages) > 1:
+            why = f"{len(messages)} new Slack messages ({why.removeprefix('a new Slack message ')} and more)"
+        return self._run_slack_jobs(cfg, {s["id"]: f"Started by {why}." for s in schedules.on_slack(cfg)})
+
+    def _run_slack_jobs(self, cfg: Config, why: dict[str, str]) -> list[str]:
+        started = []
+        for s in schedules.on_slack(cfg):
+            if s["id"] not in why:
+                continue
+            try:
+                if self.run_schedule(s, trigger=why[s["id"]]) is None:
+                    self._slack_pending[s["id"]] = why[s["id"]]
+                else:
+                    started.append(s["id"])
+            except Exception as e:
+                log.warning("recurring job %s (%s) didn't start on a Slack message: %s", s["name"], s["id"], e)
+        return started
+
+    def run_schedule(self, s: dict[str, Any], trigger: str = "") -> str | None:
         """Run one recurring job now, in its conversation. Returns the job's id, or None if
         it was skipped because its last run hasn't finished."""
         cfg = self.config()
         sid = s.get("session_id")
-        if not sid or self.sessions.get(sid) is None:
-            sid = self.sessions.create(title=s["name"])["id"]
+        member = s.get("member") or None
+        existing = self.sessions.get(sid) if sid else None
+        if existing is None or existing.get("agent") != member:
+            sid = self.sessions.create(title=s["name"], agent=member)["id"]
             self.sessions._store(sid).update(lambda d: d.update(schedule_id=s["id"]))
         try:
             self.sessions.forget(sid)  # every run starts fresh
@@ -718,7 +828,7 @@ class WebState:
             return None
         keep = self.KEEP_RUNS * 2
         self.sessions._store(sid).update(lambda d: d.update(messages=d.get("messages", [])[-keep:]))
-        self.sessions.send(sid, s["instruction"], auto=True, prompt=schedules.run_prompt(s))
+        self.sessions.send(sid, s["instruction"], auto=True, prompt=schedules.run_prompt(s, trigger))
         schedules.record_run(cfg, s["id"], sid, ran=True)
         return s["id"]
 

@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gabe Mark Options</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&family=Manrope:wght@600;700;800&family=Schibsted+Grotesk:wght@600;700;800;900&display=swap">
+<style>
+/* Board: one 16:10 sheet per direction. Stage (the mark doing its job) left, spec column right:
+   lockup, icon ladder, Dock, the app's own rail in both themes, a notification, swatches. */
+:root {
+  --bg: #e9ebef;
+  --fg: #1b2533;
+  --fg-2: #545f6e;
+  --line: #d5d9e0;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  /* app tokens, copied from web/src/styles.css */
+  --today: #ffc81a; --ask: #4d8dff; --approvals: #ff4fa3; --tasks: #2fd36b; --on-fill: #14181f;
+  /* directions */
+  --a-ink: #4a2fc8; --a-ink-dark: #a99bff; --a-paper: #ffffff; --a-stage: #eeedf4;
+  --b-flag: #ff4fa3; --b-fold: #d62f83; --b-ink: #1b2533; --b-stage: #eceef2;
+  --c-from: #6d5dfc; --c-to: #3fa3ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #101317; --fg: #e9ecf0; --fg-2: #aab2bd; --line: #2a3038; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #101317; --fg: #e9ecf0; --fg-2: #aab2bd; --line: #2a3038; color-scheme: dark; }
+
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--ui); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+::selection { background: var(--approvals); color: var(--on-fill); }
+:focus-visible { outline: 2px solid var(--ask); outline-offset: 3px; }
+
+.board { max-width: 1600px; margin: 0 auto; padding: 40px 24px 96px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
+.board-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 2px solid var(--fg); }
+.board-head h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.board-head time { font: 500 13px/1 var(--mono); color: var(--fg-2); }
+
+/* ── sheet ─────────────────────────────────────────────── */
+.sheet {
+  --stage: #eee;
+  display: grid; grid-template-columns: minmax(0, 1fr) 640px;
+  width: 100%; overflow: hidden;
+  background: #fff; color: #1b2533; border-radius: 12px;
+  box-shadow: 0 1px 0 rgb(0 0 0 / .04), 0 24px 60px -28px rgb(20 24 40 / .35);
+}
+.stage { position: relative; background: var(--stage); overflow: hidden; }
+.stage-in { position: absolute; left: 50%; top: 50%; width: 960px; height: 1000px; transform: translate(-50%, -50%) scale(var(--k, 1)); }
+.spec { display: flex; flex-direction: column; gap: 26px; padding: 44px 48px; border-left: 1px solid #e4e7eb; min-width: 0; }
+
+.lockup { display: flex; align-items: center; gap: 18px; }
+.lockup .mk { width: 64px; height: 64px; flex: none; }
+.lockup .wm { font-size: 64px; line-height: 1; }
+.dir { display: flex; flex-direction: column; gap: 2px; }
+.dir b { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+.dir span { color: #545f6e; font-size: 15px; }
+
+.label { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #697382; margin-bottom: 8px; }
+
+/* icon ladder */
+.icons { display: grid; grid-template-columns: 168px 1fr; gap: 20px; align-items: stretch; }
+.icons .big { width: 168px; height: 168px; filter: drop-shadow(0 10px 14px rgb(20 20 40 / .22)); }
+.ladders { display: grid; grid-template-rows: 1fr 1fr; gap: 8px; }
+.ladder { display: flex; align-items: center; gap: 22px; padding: 0 20px; border-radius: 8px; background: #f4f5f7; }
+.ladder.dark { background: #1d2026; }
+.ladder svg { flex: none; }
+.ladder .s64 { width: 64px; height: 64px; filter: drop-shadow(0 3px 4px rgb(0 0 0 / .18)); }
+.ladder .s32 { width: 32px; height: 32px; }
+.ladder .s16 { width: 16px; height: 16px; }
+.ladder .px { margin-left: auto; font: 500 11px/1 var(--mono); color: #8d96a2; }
+
+/* dock */
+.dock-wrap { border-radius: 8px; padding: 18px 0 14px; display: grid; place-items: center;
+  background: linear-gradient(160deg, #5b6a86, #2b3346 55%, #1c2130); }
+.dock { display: flex; align-items: flex-end; gap: 10px; padding: 8px 12px 10px; border-radius: 22px;
+  background: rgb(255 255 255 / .16); border: 1px solid rgb(255 255 255 / .22); }
+.dock svg { width: 56px; height: 56px; display: block; filter: drop-shadow(0 4px 5px rgb(0 0 0 / .3)); }
+.dock .ours { position: relative; }
+.dock .ours::after { content: ""; position: absolute; left: 50%; bottom: -7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: rgb(255 255 255 / .85); }
+
+/* the app's real rail, 1:1 (232px) */
+.rails { display: grid; grid-template-columns: 232px 232px; gap: 16px; }
+.rail { --r-bg: #fff; --r-ink: #1b2533; --r-ink-2: #545f6e; --r-line: #e4e7eb;
+  width: 232px; background: var(--r-bg); color: var(--r-ink); border: 1px solid var(--r-line); border-radius: 8px; overflow: hidden; font-family: var(--ui); }
+.rail.dark { --r-bg: #15181d; --r-ink: #e9ecf0; --r-ink-2: #aab2bd; --r-line: #2a3038; }
+.rail .brand { display: flex; align-items: center; gap: 11px; padding: 18px 20px 15px; border-bottom: 1px solid var(--r-line); }
+.rail .brand .mk { width: 28px; height: 28px; flex: none; }
+.rail .brand-name { font-size: 18px; line-height: 1.15; }
+.rail .brand-co { font-size: 12px; color: var(--r-ink-2); line-height: 1.35; }
+.rail nav { display: grid; gap: 2px; padding: 10px; }
+.rail nav div { display: flex; align-items: center; gap: 11px; padding: 6px 10px; border-radius: 5px; font-size: 14.5px; font-weight: 500; }
+.rail nav div.active { background: var(--hue); color: var(--on-fill); font-weight: 600; }
+.rail nav .tile { width: 26px; height: 26px; border-radius: 5px; display: grid; place-items: center; background: var(--hue); color: var(--on-fill); flex: none; }
+.rail nav div.active .tile { background: rgb(0 0 0 / .12); }
+.rail nav .tile svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.rail nav .count { margin-left: auto; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 5px; display: grid; place-items: center; font: 500 12px/1 var(--mono); background: var(--hue); color: var(--on-fill); }
+
+/* notification */
+.note { display: flex; align-items: center; gap: 12px; width: 344px; padding: 11px 14px 11px 11px; border-radius: 16px;
+  background: #f2f2f5; border: 1px solid rgb(0 0 0 / .06); box-shadow: 0 8px 22px -10px rgb(0 0 0 / .28); font-family: -apple-system, var(--ui); }
+.note svg { width: 40px; height: 40px; flex: none; }
+.note b { display: block; font-size: 13px; font-weight: 600; }
+.note span { font-size: 13px; color: #3b4350; }
+.note time { margin-left: auto; align-self: flex-start; font-size: 12px; color: #8d96a2; }
+.note-row { display: flex; gap: 20px; align-items: center; }
+
+.chips { display: flex; gap: 6px; margin-top: auto; }
+.chip { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border: 1px solid #e4e7eb; border-radius: 5px; font: 500 11.5px/1 var(--mono); color: #545f6e; }
+.chip i { width: 18px; height: 18px; border-radius: 3px; background: var(--c); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+
+/* ── A: Countersign ────────────────────────────────────── */
+#a { --stage: var(--a-stage); }
+.wm-a { font-family: "Archivo", sans-serif; font-stretch: 78%; font-weight: 750; letter-spacing: -0.012em; }
+.mk-a { color: var(--a-ink); }
+.rail.dark .mk-a { color: var(--a-ink-dark); }
+
+.paper { position: absolute; background: #fff; box-shadow: 0 1px 1px rgb(30 20 60 / .06), 0 30px 60px -24px rgb(30 20 60 / .32); }
+.brief { left: 13%; top: 11%; width: 56%; height: 76%; padding: 6.2% 6% 0; transform: rotate(-1.6deg); font-family: var(--ui); }
+.brief .from { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #545f6e; }
+.brief .from svg { width: 18px; height: 18px; color: var(--a-ink); }
+.brief h3 { margin-top: 18px; font-size: 30px; font-weight: 600; letter-spacing: -0.01em; padding-bottom: 12px; border-bottom: 2px solid #1b2533; }
+.brief h4 { margin-top: 26px; font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; padding-bottom: 6px; border-bottom: 2px solid var(--hue); }
+.brief ul { list-style: none; padding: 0; }
+.brief li { display: flex; gap: 14px; padding: 9px 0; border-bottom: 1px solid #e4e7eb; font-size: 15px; }
+.brief li time { font: 500 13px/1.6 var(--mono); color: #697382; min-width: 44px; }
+.stamp { position: absolute; left: 50%; top: 47%; width: 46%; aspect-ratio: 1; mix-blend-mode: multiply; color: var(--a-ink); transform: rotate(-9deg); transform-origin: 50% 50%; }
+.stamp.land { animation: land 620ms var(--ease) both; }
+@keyframes land {
+  0% { opacity: 0; transform: translateY(-18px) scale(1.14) rotate(-15deg); filter: blur(3px); }
+  45% { opacity: 1; transform: translateY(0) scale(.97) rotate(-8deg); filter: blur(0); }
+  100% { opacity: 1; transform: scale(1) rotate(-9deg); }
+}
+.states { display: flex; gap: 22px; align-items: center; }
+.states figure { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #545f6e; }
+.states svg { width: 40px; height: 40px; color: var(--a-ink); }
+
+/* ── B: Sign-here flag ─────────────────────────────────── */
+#b { --stage: var(--b-stage); }
+.wm-b { font-family: "Schibsted Grotesk", sans-serif; font-weight: 800; letter-spacing: -0.035em; }
+.doc { left: 14%; top: 10%; width: 54%; height: 80%; padding: 6% 6% 0; font-family: var(--ui); }
+.doc.back { transform: translate(18px, 16px) rotate(1.4deg); box-shadow: 0 30px 60px -24px rgb(20 24 40 / .28); }
+.doc h3 { font-size: 28px; font-weight: 600; letter-spacing: -0.01em; padding-bottom: 12px; border-bottom: 2px solid #1b2533; }
+.doc p { margin-top: 16px; font-size: 15px; line-height: 1.6; color: #3b4350; max-width: 36ch; }
+.doc .lines { margin-top: 22px; display: grid; gap: 12px; }
+.doc .lines i { display: block; height: 8px; border-radius: 4px; background: #eceef2; }
+.doc .sign { position: absolute; left: 34%; right: 16%; bottom: 14%; display: grid; gap: 8px; font-size: 13px; color: #697382; z-index: 1; }
+.sign-row { display: flex; align-items: center; gap: 8px; color: #1b2533; }
+.sign-row .x { width: 18px; height: 18px; flex: none; }
+.sign-row .line { flex: 1; height: 2px; background: currentColor; align-self: flex-end; margin-bottom: 4px; }
+.sign-row .pf { flex: none; width: 74%; margin-right: -74%; margin-left: 4px; overflow: visible; filter: drop-shadow(0 6px 8px rgb(90 15 54 / .18)); }
+.flags { position: absolute; inset: 0; pointer-events: none; }
+.flags svg { position: absolute; overflow: visible; }
+
+/* ── canon ─────────────────────────────────────────────── */
+#c { --stage: #eceefe; }
+.wm-c { font-family: "Manrope", sans-serif; font-weight: 800; letter-spacing: -0.03em; }
+.c-hero { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 36px;
+  background: radial-gradient(60% 60% at 50% 42%, #ffffff 0%, #eceefe 70%); }
+.c-hero svg { width: 46%; aspect-ratio: 1; filter: drop-shadow(0 40px 50px rgb(70 60 200 / .3)); }
+.c-hero .wm-c { font-size: 88px; line-height: 1; color: #1b2533; }
+
+/* solo mode: one sheet, exactly 1600x1000, for the decision-page comps */
+.solo body, .solo .board { padding: 0; gap: 0; max-width: none; }
+.solo .board-head { display: none; }
+.solo .sheet { width: 1600px; height: 1000px; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
+.solo .stamp.land { animation: none; }
+.sheet[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .stamp.land { animation: none; } }
+
+/* narrow: stage on top, spec below */
+@media (max-width: 1180px) {
+  .sheet { grid-template-columns: minmax(0, 1fr); }
+  .stage { aspect-ratio: 24 / 25; }
+  .spec { border-left: 0; border-top: 1px solid #e4e7eb; }
+}
+@media (max-width: 620px) {
+  .board { padding: 24px 16px 64px; gap: 28px; }
+  .board-head h1 { font-size: 22px; }
+  .spec { padding: 28px 16px; gap: 24px; }
+  .lockup .mk { width: 44px; height: 44px; }
+  .lockup .wm { font-size: 44px; }
+  .icons { grid-template-columns: 1fr; }
+  .icons .big { width: 136px; height: 136px; }
+  .ladder { padding: 12px 16px; }
+  .rails { grid-template-columns: 1fr; justify-items: start; }
+  .dock { gap: 6px; padding: 6px 8px 8px; }
+  .dock svg { width: 42px; height: 42px; }
+  .note { width: 100%; }
+  .note-row { flex-wrap: wrap; }
+  .chips { flex-wrap: wrap; }
+}
+</style>
+<style>
+/* canon: one mark, three tile treatments. Variant tokens feed the <use> shadow trees. */
+.v { --wm: #1b2533; }
+.v .c-hero { background: var(--hero); }
+.v .c-hero svg { filter: drop-shadow(0 40px 50px var(--glow)); }
+.v .c-hero .wm-c { color: var(--wm); }
+#c1 { --tile: url(#t1); --sheen: url(#sh1); --edge: rgb(255 255 255 / .16); --g: #fff; --s: #fff;
+      --hero: radial-gradient(60% 60% at 50% 42%, #fff 0%, #eceefe 72%); --glow: rgb(80 70 220 / .32); }
+#c2 { --tile: url(#t2); --sheen: url(#sh2); --edge: rgb(255 255 255 / .11); --g: url(#gi-d); --s: url(#gi-d);
+      --hero: radial-gradient(60% 60% at 50% 42%, #262833 0%, #0c0d11 75%); --glow: rgb(0 0 0 / .55); --wm: #f2f3f6; }
+#c3 { --tile: url(#t3); --sheen: none; --edge: rgb(0 0 0 / .08); --g: url(#gi); --s: url(#gi);
+      --hero: radial-gradient(60% 60% at 50% 42%, #fff 0%, #e7e9ee 75%); --glow: rgb(30 36 60 / .22); }
+.rail .mk-c { border-radius: 6px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="t1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#3fa3ff"/></linearGradient>
+    <linearGradient id="t2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262830"/><stop offset="1" stop-color="#111217"/></linearGradient>
+    <linearGradient id="t3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef0f5"/></linearGradient>
+    <radialGradient id="sh1" cx=".28" cy=".1" r=".95"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sh2" cx=".28" cy=".1" r=".95"><stop offset="0" stop-color="#fff" stop-opacity=".09"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="gi" gradientUnits="userSpaceOnUse" x1="300" y1="230" x2="800" y2="810"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#2f97ff"/></linearGradient>
+    <linearGradient id="gi-d" gradientUnits="userSpaceOnUse" x1="300" y1="230" x2="800" y2="810"><stop offset="0" stop-color="#a18aff"/><stop offset="1" stop-color="#55b4ff"/></linearGradient>
+
+    <!-- the mark: a geometric single-storey g (stroke 100 on a 1024 grid) and a four-point spark -->
+    <symbol id="c-icon" viewBox="0 0 1024 1024">
+      <rect x="100" y="100" width="824" height="824" rx="186" style="fill:var(--tile)"/>
+      <rect x="100" y="100" width="824" height="824" rx="186" style="fill:var(--sheen)"/>
+      <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" style="stroke:var(--edge)"/>
+      <g transform="translate(-34 8)">
+        <g fill="none" stroke-width="100" style="stroke:var(--g)">
+          <circle cx="480" cy="420" r="130"/>
+          <path d="M610 240V630A130 130 0 0 1 367.42 695"/>
+        </g>
+        <path d="M736 228C742.84 276.64 763.36 297.16 812 304 763.36 310.84 742.84 331.36 736 380 729.16 331.36 708.64 310.84 660 304 708.64 297.16 729.16 276.64 736 228Z" style="fill:var(--s)"/>
+      </g>
+    </symbol>
+    <!-- 16px: the g alone, larger and heavier -->
+    <symbol id="c-icon-sm" viewBox="0 0 1024 1024">
+      <rect x="100" y="100" width="824" height="824" rx="186" style="fill:var(--tile)"/>
+      <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" style="stroke:var(--edge)"/>
+      <g transform="translate(512 520) scale(1.2) translate(-480 -525)" fill="none" stroke-width="112" style="stroke:var(--g)">
+        <circle cx="480" cy="420" r="130"/>
+        <path d="M610 240V630A130 130 0 0 1 367.42 695"/>
+      </g>
+    </symbol>
+
+    <!-- neutral Dock neighbours (generic, no brands) -->
+    <linearGradient id="ph1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa3ff"/><stop offset="1" stop-color="#2a6fe0"/></linearGradient>
+    <linearGradient id="ph2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6a7180"/><stop offset="1" stop-color="#3d434e"/></linearGradient>
+    <linearGradient id="ph3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fd27a"/><stop offset="1" stop-color="#22a552"/></linearGradient>
+    <linearGradient id="ph4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd85a"/><stop offset="1" stop-color="#f2b31b"/></linearGradient>
+    <symbol id="ph-mail" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ph1)"/><rect x="262" y="332" width="500" height="360" rx="44" fill="none" stroke="#fff" stroke-width="44"/><path d="m282 362 230 170 230-170" fill="none" stroke="#fff" stroke-width="44" stroke-linejoin="round"/></symbol>
+    <symbol id="ph-gear" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ph2)"/><circle cx="512" cy="512" r="190" fill="none" stroke="#e6e8ec" stroke-width="70" stroke-dasharray="60 40"/><circle cx="512" cy="512" r="90" fill="#e6e8ec"/></symbol>
+    <symbol id="ph-chat" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ph3)"/><path d="M512 270c-150 0-270 100-270 225 0 70 38 132 98 173l-24 92 104-54c28 8 60 12 92 12 150 0 270-100 270-223S662 270 512 270Z" fill="#fff"/></symbol>
+    <symbol id="ph-notes" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="186" fill="#fbfbf8"/><rect x="100" y="100" width="824" height="230" rx="186" fill="url(#ph4)"/><rect x="100" y="230" width="824" height="100" fill="url(#ph4)"/><path d="M250 450H774M250 560H774M250 670H620" stroke="#c9ccd2" stroke-width="22" stroke-linecap="round"/></symbol>
+
+    <!-- lucide (the app's icon set) -->
+    <symbol id="i-today" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M21 14V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8M3 10h18m-5 10 2 2 4-4"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+    <symbol id="i-approvals" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  </defs>
+</svg>
+<template id="rail-nav">
+  <nav>
+    <div class="active" style="--hue:var(--today)"><span class="tile"><svg><use href="#i-today"/></svg></span>Today</div>
+    <div style="--hue:var(--ask)"><span class="tile"><svg><use href="#i-ask"/></svg></span>Ask Gabe</div>
+    <div style="--hue:var(--approvals)"><span class="tile"><svg><use href="#i-approvals"/></svg></span>Approvals<span class="count">2</span></div>
+  </nav>
+</template>
+<main class="board">
+  <header class="board-head">
+    <h1>Gabe · mark options</h1>
+    <time datetime="2026-11-30">30 Nov 2026</time>
+  </header>
+  <div id="sheets"></div>
+</main>
+<script>
+const V = [
+  { id: "c1", name: "Gradient tile", line: "Colour on the tile, white letter.", chips: ["#7A5CFF", "#3FA3FF", "#FFFFFF", "#1B2533"] },
+  { id: "c2", name: "Graphite tile", line: "Dark tile, the colour moves into the letter.", chips: ["#262830", "#A18AFF", "#55B4FF", "#F2F3F6"] },
+  { id: "c3", name: "White tile", line: "White tile, the colour moves into the letter.", chips: ["#FFFFFF", "#7A5CFF", "#2F97FF", "#1B2533"] },
+];
+// ?built=1 swaps the drawn mark for the shipped files, to check the build against the approved sheet.
+const built = new URLSearchParams(location.search).has("built");
+const src = (sym) => (sym === "c-icon-sm" ? "../../packaging/icon-small.svg" : "../../packaging/icon.svg");
+const art = (sym) => (built && sym.startsWith("c-icon") ? `<image href="${src(sym)}" width="1024" height="1024"/>` : `<use href="#${sym}" width="1024" height="1024"/>`);
+const icon = (cls, sym = "c-icon") => `<svg class="${cls}" viewBox="0 0 1024 1024">${art(sym)}</svg>`;
+const tile = (cls) => `<svg class="${cls}" viewBox="100 100 824 824">${art("c-icon")}</svg>`;
+const nav = document.getElementById("rail-nav");
+document.getElementById("sheets").outerHTML = V.map((v) => `
+  <section class="sheet v" id="${v.id}" aria-label="${v.name}">
+    <div class="stage"><div class="stage-in"><div class="c-hero">${icon("")}<span class="wm-c">Gabe</span></div></div></div>
+    <div class="spec">
+      <div class="lockup">${tile("mk")}<span class="wm wm-c">Gabe</span></div>
+      <div class="dir"><b>${v.name}</b><span>${v.line}</span></div>
+      <div class="icons">${icon("big")}
+        <div class="ladders">
+          <div class="ladder">${icon("s64")}${icon("s32")}${icon("s16", "c-icon-sm")}<span class="px">64 · 32 · 16</span></div>
+          <div class="ladder dark">${icon("s64")}${icon("s32")}${icon("s16", "c-icon-sm")}</div>
+        </div>
+      </div>
+      <div class="dock-wrap"><div class="dock">${icon("", "ph-mail")}${icon("", "ph-chat")}<span class="ours">${icon("")}</span>${icon("", "ph-notes")}${icon("", "ph-gear")}</div></div>
+      <div class="rails">${["", "dark"].map((t) => `<div class="rail ${t}"><div class="brand">${tile("mk mk-c")}<div><div class="brand-name wm-c">Gabe</div><div class="brand-co">Example Co</div></div></div>${nav.innerHTML}</div>`).join("")}</div>
+      <div class="note-row"><div class="note">${icon("")}<div><b>Gabe</b><span>2 approvals waiting</span></div><time>now</time></div></div>
+      <div class="chips">${v.chips.map((c) => `<span class="chip"><i style="--c:${c}"></i>${c}</span>`).join("")}</div>
+    </div>
+  </section>`).join("");
+
+const fit = new ResizeObserver((es) => es.forEach((e) => {
+  const { width: w, height: h } = e.contentRect;
+  e.target.style.setProperty("--k", Math.min(w / 960, h / 1000));
+}));
+document.querySelectorAll(".stage").forEach((s) => fit.observe(s));
+
+const solo = new URLSearchParams(location.search).get("sheet");
+if (solo) {
+  document.documentElement.classList.add("solo");
+  document.querySelectorAll(".sheet").forEach((s) => (s.hidden = s.id !== solo));
+}
+</script>
+</body>
+</html>

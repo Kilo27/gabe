@@ -10,7 +10,7 @@ from gabe.config import Config
 from gabe.integrations import load_integrations
 from gabe.policy import Approver, Policy, deny_all
 from gabe.prompts import chief_of_staff_prompt, delegate_prompt
-from gabe.providers import Provider, make_provider
+from gabe.providers import Provider
 from gabe.team import (CHIEF_ID, DEFAULT_FREEDOM, DEFAULT_TIER, FREEDOM_ORDER, MODEL_TIERS, Member, Team,
                        TeamError, ensure_team_file, load_team, make_id, save_team)
 from gabe.tools.registry import Risk, Tool, ToolRegistry, schema
@@ -142,7 +142,7 @@ def build_gabe(
     """Gabe, the chief of staff. With `member`, that team member on its own (a job given to
     it directly), still able to hand work to its own reports. With `scheduling`, Gabe can set
     up recurring jobs (gabe/schedules.py); only the app runs them, so only the app turns it on."""
-    provider = provider or make_provider(cfg.provider)
+    provider = provider or cfg.make_provider()
     policy = Policy.from_config(cfg.policy)
     audit = AuditLog(cfg.data_dir / "audit.jsonl")
     tools = base_registry(cfg)
@@ -367,7 +367,7 @@ def build_gabe(
             provider=provider.for_tier(run_on),
             system=delegate_prompt(cfg, member, manager, team.reports(member.id), can_hire=hires),
             registry=with_delegation(registry, member.id, path, hires, run_on),
-            policy=policy.restricted(member.freedom_level.ceiling),
+            policy=member.policy(policy),
             approver=approver,
             audit=audit,
             on_event=on_event,

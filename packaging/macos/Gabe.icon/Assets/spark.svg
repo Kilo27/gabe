@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="100 100 824 824">
+  <!-- The spark from packaging/icon.svg, unchanged. Same gradient space as g.svg, so the two read as one sweep. -->
+  <defs>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="300" y1="230" x2="800" y2="810">
+      <stop offset="0" stop-color="#7a5cff"/>
+      <stop offset="1" stop-color="#2f97ff"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(-34 8)">
+    <path fill="url(#ink)" d="M736 228C742.84 276.64 763.36 297.16 812 304 763.36 310.84 742.84 331.36 736 380 729.16 331.36 708.64 310.84 660 304 708.64 297.16 729.16 276.64 736 228Z"/>
+  </g>
+</svg>

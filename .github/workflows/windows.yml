@@ -1,17 +1,23 @@
-# Builds Gabe for Windows: Gabe.exe (the app folder) and GabeSetup.exe (the installer).
-# The files are on the run's page under Artifacts. A v* tag also attaches GabeSetup.exe to a release.
-# Installed copies update themselves from the newest successful build of main (gabe/updater.py).
+# Builds Gabe for Windows: GabeSetup.exe (the installer) and the app folder, uploaded as the
+# "GabeSetup" and "Gabe-portable" artifacts. Runs on pull requests; release.yml calls it for main
+# and v* tags and publishes what it builds (docs/RELEASING.md).
+#
+# Secrets (pass with `secrets: inherit`):
+#   GOOGLE_OAUTH_CLIENT_JSON   Sign in with Google. Without it the build still works.
+# Not code signed yet: Windows SmartScreen asks "Run anyway" the first time (build.ps1 can sign).
 name: Windows app
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    tags: ["v*"]
+  workflow_call:
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -20,6 +26,8 @@ jobs:
       GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.GOOGLE_OAUTH_CLIENT_JSON }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags, for the version (packaging/version.py)
 
       - uses: actions/setup-python@v5
         with:
@@ -45,22 +53,25 @@ jobs:
         if: ${{ env.GOOGLE_OAUTH_CLIENT_JSON != '' }}
         shell: pwsh
         run: Set-Content -Path packaging\google_oauth_client.json -Value $env:GOOGLE_OAUTH_CLIENT_JSON -NoNewline
-        # Without it the build still works; "Sign in with Google" just isn't available.
 
       - name: Build
         shell: pwsh
         env:
           PYTHON: python
           GABE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}  # what installed copies compare with GitHub
-          GABE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
         run: ./packaging/windows/build.ps1
 
-      - name: Smoke test
+      - name: Smoke test (installer)
         shell: pwsh
         run: |
+          $p = Start-Process dist\windows\GabeSetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "GabeSetup.exe failed (exit $($p.ExitCode))" }
+          $exe = "$env:LOCALAPPDATA\Programs\Gabe\Gabe.exe"
+          if (-not (Test-Path $exe)) { throw "GabeSetup.exe didn't install $exe" }
           $env:GABE_HOME = "$env:RUNNER_TEMP\gabe-home"
-          $p = Start-Process dist\windows\Gabe\Gabe.exe -ArgumentList check -Wait -PassThru -NoNewWindow
-          if (-not (Test-Path "$env:GABE_HOME\config\gabe.yaml")) { throw "Gabe.exe check didn't create its config (exit $($p.ExitCode))" }
+          $c = Start-Process $exe -ArgumentList check -Wait -PassThru -NoNewWindow
+          if (-not (Test-Path "$env:GABE_HOME\config\gabe.yaml")) { throw "Gabe.exe check didn't create its config (exit $($c.ExitCode))" }
+          (Get-Item $exe).VersionInfo | Format-List FileVersion, ProductName, CompanyName
 
       - uses: actions/upload-artifact@v4
         with:
@@ -71,9 +82,3 @@ jobs:
         with:
           name: Gabe-portable
           path: dist/windows/Gabe/
-
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" dist/windows/GabeSetup.exe --clobber || gh release create "${{ github.ref_name }}" dist/windows/GabeSetup.exe --generate-notes

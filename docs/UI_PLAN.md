@@ -1,8 +1,8 @@
 # Gabe UI: plan
 
 Status: **built** (`gabe web`), on the JSON-file storage. Not done yet: Postgres, sign-in
-and roles, persisting Gabe's working memory of a chat across restarts (an approval still
-waiting when the server stops expires; Gabe is told no).
+and roles, persisting Gabe's working memory of a chat across restarts (an interrupted chat is
+resumed from its request and finished steps; an approval it was waiting on is kept for it).
 
 ## Who uses it
 

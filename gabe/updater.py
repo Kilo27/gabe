@@ -1,33 +1,37 @@
-"""Gabe keeps itself up to date from its GitHub repository.
+"""Gabe keeps itself up to date from its GitHub releases.
 
-Each build records the commit it was built from (gabe/_build.py, written by the build
-scripts). The updater compares that with the repository and, when `main` has moved on,
-reinstalls Gabe on this device:
+Each build records the commit, version and channel it was built from (gabe/_build.py, written
+by the build scripts). The "Release" workflow publishes two channels, each with a build.json
+that says which commit it is and the sha256 of each file:
 
-    macOS app      downloads Gabe-mac.zip from the "mac-latest" release (the "Mac app"
-                   workflow replaces it on every push to `main`), swaps it in where the running
-                   app lives once Gabe has closed, and reopens it.
-    Windows app    downloads GabeSetup.exe from the "Windows app" workflow's latest
-                   successful run on `main`, installs it silently and reopens Gabe.
+    stable   the newest v* tag (GitHub's "latest" release). Everyone, by default.
+    beta     the rolling "beta" prerelease, replaced on every push to `main`.
+
+When the channel has a newer commit than this copy, the updater reinstalls Gabe:
+
+    macOS app      downloads Gabe-mac.zip, swaps it in where the running app lives once Gabe
+                   has closed (same signing team only), and reopens it.
+    Windows app    downloads GabeSetup.exe, installs it silently and reopens Gabe.
     source         a git checkout (`gabe app`, the CLI): `git pull --ff-only` and
-                   `pip install -e .`, then restart Gabe yourself.
+                   `pip install -e .` on `branch`, then restart Gabe yourself.
 
-Macs need no GitHub token while the repository is public. Windows downloads a workflow
-artifact, which GitHub only hands out with a token (Contents: read and Actions: read). A token is
-found in the OS keychain (Settings → Updates), GABE_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN, or the
-GitHub CLI's login.
+Release files come from github.com, not the API, so checking needs no token and doesn't use up
+the API's hourly limit. The API is only asked which commits are new. A token (keychain, or
+GABE_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN, or the GitHub CLI's login) raises that limit.
 
 Settings (gabe.yaml):
 
     updates:
       repo: Kilo27/gabe
-      branch: main
+      channel: stable       # or beta
+      branch: main          # source checkouts
       auto: true            # install by itself when nothing is running
       check_every_hours: 1
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -36,7 +40,6 @@ import subprocess
 import sys
 import threading
 import time
-import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,12 +51,12 @@ log = logging.getLogger("gabe.updater")
 
 DEFAULT_REPO = "Kilo27/gabe"
 DEFAULT_BRANCH = "main"
-WINDOWS_WORKFLOW = "windows.yml"
-WINDOWS_ARTIFACT = "GabeSetup"
-MAC_RELEASE = "mac-latest"
-MAC_ASSET = "Gabe-mac.zip"
+CHANNELS = ("stable", "beta")
+BETA_TAG = "beta"  # the rolling prerelease that every push to main replaces
+ASSETS = {"mac_app": "Gabe-mac.zip", "windows_app": "GabeSetup.exe"}  # what each app installs from
 TOKEN_NAME = "GITHUB_TOKEN"  # keychain entry
 API = "https://api.github.com"
+WEB = "https://github.com"
 ROOT = Path(__file__).resolve().parent.parent  # the source tree when running from a checkout
 
 
@@ -65,15 +68,18 @@ class UpdateError(Exception):
 class UpdateSettings:
     repo: str = DEFAULT_REPO
     branch: str = DEFAULT_BRANCH
+    channel: str = "stable"
     auto: bool = True
     check_every_hours: float = 1.0
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any] | None) -> "UpdateSettings":
         u = (raw or {}).get("updates") or {}
+        channel = str(u.get("channel") or "stable")
         return cls(
             repo=str(u.get("repo") or DEFAULT_REPO),
             branch=str(u.get("branch") or DEFAULT_BRANCH),
+            channel=channel if channel in CHANNELS else "stable",
             auto=bool(u.get("auto", True)),
             check_every_hours=max(0.25, float(u.get("check_every_hours", 1.0))),
         )
@@ -111,6 +117,13 @@ def built_at() -> str | None:
         return getattr(_build, "BUILT", None)
     except ImportError:
         return None
+
+
+def installed_version() -> str:
+    """X.Y.Z for a release, X.Y.Z.N for a beta (N commits after vX.Y.Z)."""
+    from gabe import __version__
+
+    return __version__
 
 
 def app_bundle() -> Path | None:
@@ -165,6 +178,9 @@ class GitHub:
             headers["Authorization"] = f"Bearer {token}"
         self.http = httpx.Client(base_url=API, headers=headers, timeout=30, follow_redirects=True,
                                  transport=transport)
+        # Release files: public, so no token (it would only be dropped on the redirect anyway).
+        self.web = httpx.Client(base_url=WEB, headers={"User-Agent": "gabe-updater"}, timeout=60,
+                                follow_redirects=True, transport=transport)
 
     def get(self, path: str, **params) -> Any:
         try:
@@ -187,38 +203,30 @@ class GitHub:
         return {"sha": c["sha"], "message": c["commit"]["message"].splitlines()[0],
                 "date": c["commit"]["committer"]["date"]}
 
-    def windows_build(self, branch: str) -> dict[str, Any]:
-        """The newest successful Windows build of `branch` that still has its installer."""
+    def release(self, channel: str, asset: str) -> dict[str, Any]:
+        """The newest build on `channel`, from its build.json. Read from github.com (not the API),
+        so it needs no token and doesn't count against the API's hourly limit."""
+        where = "latest/download" if channel == "stable" else f"download/{BETA_TAG}"
         try:
-            runs = self.get(f"/actions/workflows/{WINDOWS_WORKFLOW}/runs", branch=branch, event="push",
-                            status="success", per_page=10)["workflow_runs"]
-        except LookupError:
-            raise UpdateError("No Windows builds on GitHub yet.") from None
-        for run in runs:
-            arts = self.get(f"/actions/runs/{run['id']}/artifacts")["artifacts"]
-            art = next((a for a in arts if a["name"] == WINDOWS_ARTIFACT and not a.get("expired")), None)
-            if art:
-                message = (run.get("head_commit") or {}).get("message") or run.get("display_title") or ""
-                return {"sha": run["head_sha"], "message": message.splitlines()[0] if message else "",
-                        "date": run.get("updated_at") or run.get("created_at"), "download": art["archive_download_url"]}
-        raise UpdateError("No finished Windows build of the latest changes yet.")
-
-    def mac_build(self) -> dict[str, Any]:
-        """The build on the mac-latest release: build.json says which commit it is."""
+            r = self.web.get(f"/{self.repo}/releases/{where}/build.json")
+        except httpx.HTTPError as e:
+            raise UpdateError(f"Couldn't reach GitHub: {e}") from e
+        if r.status_code == 404:
+            raise UpdateError("No stable release yet." if channel == "stable" else "No beta build yet.")
+        if r.status_code >= 400:
+            raise UpdateError(f"GitHub said {r.status_code} for the release.")
         try:
-            assets = {a["name"]: a for a in self.get(f"/releases/tags/{MAC_RELEASE}")["assets"]}
-        except LookupError:
-            raise UpdateError("No Mac builds on GitHub yet.") from None
-        if "build.json" not in assets or MAC_ASSET not in assets:
-            raise UpdateError("No finished Mac build of the latest changes yet.")
-        try:
-            r = self.http.get(assets["build.json"]["url"], headers={"Accept": "application/octet-stream"})
-            r.raise_for_status()
             info = r.json()
-        except (httpx.HTTPError, ValueError) as e:
-            raise UpdateError(f"Couldn't read the Mac build's details: {e}") from e
-        return {"sha": info["sha"], "message": info.get("message", ""), "date": info.get("date"),
-                "download": assets[MAC_ASSET]["url"]}
+            sha = info["sha"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise UpdateError("Couldn't read the release's details.") from e
+        files = info.get("files") or {}
+        if asset not in files:
+            raise UpdateError("This release has no build for this computer.")
+        tag = info.get("tag") or BETA_TAG
+        return {"sha": sha, "version": info.get("version"), "message": info.get("message", ""),
+                "date": info.get("date"), "download": f"{WEB}/{self.repo}/releases/download/{tag}/{asset}",
+                "sha256": files[asset]}
 
     def compare(self, base: str, head: str) -> dict[str, Any] | None:
         """Commits `head` has that `base` doesn't. None when GitHub doesn't know `base`."""
@@ -230,18 +238,23 @@ class GitHub:
                 "commits": [{"sha": x["sha"], "message": x["commit"]["message"].splitlines()[0],
                              "date": x["commit"]["committer"]["date"]} for x in c["commits"]][::-1][:30]}
 
-    def download(self, url: str, dest: Path) -> Path:
-        # GitHub redirects to its file storage; httpx drops the token on the way (other host).
-        # Release assets come as files only when asked for octet-stream.
+    def download(self, url: str, dest: Path, sha256: str | None = None) -> Path:
+        """Fetch a release file (GitHub redirects to its file storage) and check its sha256
+        against build.json, so a broken or swapped download is never installed."""
+        digest = hashlib.sha256()
         try:
-            with self.http.stream("GET", url, headers={"Accept": "application/octet-stream"}) as r:
+            with self.web.stream("GET", url) as r:
                 if r.status_code >= 400:
                     raise UpdateError(f"Download failed ({r.status_code}).")
                 with open(dest, "wb") as f:
                     for chunk in r.iter_bytes():
+                        digest.update(chunk)
                         f.write(chunk)
         except httpx.HTTPError as e:
             raise UpdateError(f"Download failed: {e}") from e
+        if sha256 and digest.hexdigest() != sha256.lower():
+            dest.unlink(missing_ok=True)
+            raise UpdateError("The download didn't match the release. Nothing was installed.")
         return dest
 
 
@@ -308,8 +321,8 @@ class Updater:
         return {
             **self.status,
             "kind": self.kind, "supported": self.kind != "package",
-            "installed": {"commit": commit, "built": built_at()},
-            "repo": s.repo, "branch": s.branch, "auto": s.auto and self.kind != "source",
+            "installed": {"commit": commit, "built": built_at(), "version": installed_version()},
+            "repo": s.repo, "branch": s.branch, "channel": s.channel, "auto": s.auto and self.kind != "source",
             "token": find_github_token()[1],
         }
 
@@ -321,8 +334,7 @@ class Updater:
             return self.info()
         try:
             gh = self._github()
-            latest = {"windows_app": lambda: gh.windows_build(s.branch), "mac_app": gh.mac_build}.get(
-                self.kind, lambda: gh.head(s.branch))()
+            latest = gh.release(s.channel, ASSETS[self.kind]) if self.kind in ASSETS else gh.head(s.branch)
             commit = installed_commit()
             diff = gh.compare(commit, latest["sha"]) if commit and commit != latest["sha"] else None
             if commit == latest["sha"]:
@@ -336,9 +348,9 @@ class Updater:
             self.status = {
                 "state": state if state == "installing" else ("available" if available else "current"),
                 "checked": _now(), "error": None,
-                "latest": {k: v for k, v in latest.items() if k != "download"},
+                "latest": {k: v for k, v in latest.items() if k not in ("download", "sha256")},
                 "behind": behind, "commits": commits, "known": known,
-                "_download": latest.get("download"),
+                "_download": latest.get("download"), "_sha256": latest.get("sha256"),
             }
         except UpdateError as e:
             self.status = {**self.status, "state": "error" if self.status.get("state") != "installing" else "installing",
@@ -407,7 +419,7 @@ class Updater:
         if not os.access(app.parent, os.W_OK):
             raise UpdateError(f"This account can't change {app.parent}. Install Gabe again with the "
                               "Terminal command; it goes in your own Applications folder.")
-        zpath = self._github().download(url, self.dir / MAC_ASSET)
+        zpath = self._github().download(url, self.dir / ASSETS["mac_app"], self.status.get("_sha256"))
         new = self.dir / "new"
         shutil.rmtree(new, ignore_errors=True)
         out = subprocess.run(["/usr/bin/ditto", "-x", "-k", str(zpath), str(new)], capture_output=True, text=True)
@@ -430,15 +442,7 @@ class Updater:
         app = app_bundle()
         if app is None:
             raise UpdateError("Couldn't find Gabe.exe.")
-        zpath = self._github().download(url, self.dir / "GabeSetup.zip")
-        with zipfile.ZipFile(zpath) as z:
-            name = next((n for n in z.namelist() if n.lower().endswith(".exe")), None)
-            if not name:
-                raise UpdateError("The download had no installer in it.")
-            setup = self.dir / "GabeSetup.exe"
-            with z.open(name) as src, open(setup, "wb") as out:
-                shutil.copyfileobj(src, out)
-        zpath.unlink(missing_ok=True)
+        setup = self._github().download(url, self.dir / ASSETS["windows_app"], self.status.get("_sha256"))
         script = self.dir / "update.ps1"
         script.write_text(windows_script(pid=os.getpid(), setup=setup, exe=app / "Gabe.exe", log=self.log_file,
                                          result=self.dir / "result.json"))
@@ -529,9 +533,20 @@ def mac_script(pid: int, new: Path, app: Path, result: Path) -> str:
     return f"""#!/bin/sh
 # Written by Gabe's updater: wait for Gabe to close, swap in the new version, reopen it.
 fail() {{ echo "update failed: $1"; printf '{{"ok": false, "error": "%s"}}' "$1" > {_sh(result)}; open {_sh(app)}; exit 1; }}
+team() {{ codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }}
 for _ in $(seq 60); do kill -0 {pid} 2>/dev/null || break; sleep 1; done
 kill {pid} 2>/dev/null || true
 codesign --verify --deep --strict {_sh(new)} || fail "signature"
+# Once this copy is signed by a team (Developer ID), only accept builds from that same team, and
+# only notarised ones if this copy is. An ad-hoc copy takes the first Developer ID build.
+OLD_TEAM="$(team {_sh(app)})"
+case "$OLD_TEAM" in
+  ""|"not set") ;;
+  *) [ "$(team {_sh(new)})" = "$OLD_TEAM" ] || fail "signed by a different team" ;;
+esac
+if spctl --assess --type execute {_sh(app)} 2>/dev/null; then
+  spctl --assess --type execute {_sh(new)} || fail "not notarised"
+fi
 rm -rf {_sh(old)}
 mv {_sh(app)} {_sh(old)} || fail "can't replace the app"
 if ditto {_sh(new)} {_sh(app)}; then
@@ -564,11 +579,14 @@ Stop-Transcript | Out-Null
 """
 
 
-def write_build_stamp(commit: str, path: Path = ROOT / "gabe" / "_build.py") -> None:
-    """Used by the build scripts (python -m gabe.updater stamp <sha>)."""
-    path.write_text(f'"""Written by the build. Not in git."""\nCOMMIT = {commit!r}\nBUILT = {_now()!r}\n')
+def write_build_stamp(commit: str, version: str = "", channel: str = "",
+                      path: Path = ROOT / "gabe" / "_build.py") -> None:
+    """Used by the build scripts (python -m gabe.updater stamp <sha> [version] [channel])."""
+    path.write_text(f'"""Written by the build. Not in git."""\nCOMMIT = {commit!r}\nBUILT = {_now()!r}\n'
+                    f'VERSION = {version!r}\nCHANNEL = {channel!r}\n')
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["stamp"]:
-        write_build_stamp(sys.argv[2] if len(sys.argv) > 2 else "")
+        args = sys.argv[2:] + ["", "", ""]
+        write_build_stamp(args[0], args[1], args[2])

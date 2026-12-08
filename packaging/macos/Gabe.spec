@@ -3,7 +3,16 @@ import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
-VERSION = os.environ.get("GABE_VERSION", "0.1.0")
+VERSION = os.environ.get("GABE_SHORT_VERSION") or "0.1.0"  # X.Y.Z: macOS only takes numbers here
+BUILD = os.environ.get("GITHUB_RUN_NUMBER") or VERSION
+# A Developer ID (build.sh): PyInstaller then signs every binary in the bundle with the hardened
+# runtime, which notarisation needs. Otherwise build.sh signs the finished app.
+SIGN_ID = os.environ.get("GABE_CODESIGN_ID") or None
+ENTITLEMENTS = os.path.join(ROOT, "packaging", "macos", "entitlements.plist") if SIGN_ID else None
+# The macOS 26 layered icon, compiled from Gabe.icon by build.sh (Xcode 26+). Gabe.icns stays
+# CFBundleIconFile either way, and is the only icon in builds without it.
+CAR = os.path.join(ROOT, "packaging", "build", "icons", "car", "Assets.car")
+HAS_CAR = os.path.exists(CAR)
 
 hidden = (
     collect_submodules("gabe")            # integrations are imported by name at runtime
@@ -22,6 +31,7 @@ datas = (
     + ([(os.path.join(ROOT, "packaging", "google_oauth_client.json"), "gabe/defaults")]
        if os.path.exists(os.path.join(ROOT, "packaging", "google_oauth_client.json")) else [])
     + collect_data_files("googleapiclient")   # Gmail API discovery documents
+    + ([(CAR, ".")] if HAS_CAR else [])       # lands in Contents/Resources
 )
 
 a = Analysis(
@@ -34,7 +44,7 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Gabe", console=False,
-          argv_emulation=False, codesign_identity=None, entitlements_file=None)
+          argv_emulation=False, codesign_identity=SIGN_ID, entitlements_file=ENTITLEMENTS)
 coll = COLLECT(exe, a.binaries, a.datas, name="Gabe")
 app = BUNDLE(
     coll,
@@ -46,10 +56,11 @@ app = BUNDLE(
         "CFBundleName": "Gabe",
         "CFBundleDisplayName": "Gabe",
         "CFBundleShortVersionString": VERSION,
-        "CFBundleVersion": VERSION,
+        "CFBundleVersion": BUILD,
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.productivity",
         "NSRequiresAquaSystemAppearance": False,
+        **({"CFBundleIconName": "Gabe"} if HAS_CAR else {}),
     },
 )

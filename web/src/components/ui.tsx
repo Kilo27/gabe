@@ -66,9 +66,9 @@ export function Skeleton({ h = 18, w = "100%", style }: { h?: number; w?: number
 
 export function SkeletonList({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="stack" aria-label="Loading" style={{ padding: 18, gap: 14 }}>
+    <div className="stack pad-16 gap-12" aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="stack" style={{ gap: 8 }}>
+        <div key={i} className="stack gap-8">
           <Skeleton h={16} w={`${60 - i * 7}%`} />
           <Skeleton h={12} w={`${85 - i * 5}%`} />
         </div>
@@ -92,11 +92,11 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; count?: number }[]; label: string }) {
+export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; count?: number; disabled?: boolean; title?: string }[]; label: string }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
       {options.map((o) => (
-        <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
+        <button key={o.value} type="button" aria-pressed={value === o.value} disabled={o.disabled} title={o.title} onClick={() => onChange(o.value)}>
           {o.label}
           {o.count !== undefined && <span className="count">{o.count}</span>}
         </button>
@@ -137,17 +137,19 @@ export function Sheet({ title, area, onClose, children, footer }: { title: React
 
 // ---- Toasts -------------------------------------------------------------------
 
-type Toast = { id: number; text: string; hue: Hue };
-const ToastCtx = createContext<(text: string, hue?: Hue) => void>(() => {});
+type ToastAction = { label: string; onClick: () => void };
+type Toast = { id: number; text: string; hue: Hue; action?: ToastAction };
+const ToastCtx = createContext<(text: string, hue?: Hue, action?: ToastAction) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: string, hue: Hue = "tasks") => {
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback((text: string, hue: Hue = "tasks", action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text, hue }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
-  }, []);
+    setToasts((t) => [...t, { id, text, hue, action }]);
+    setTimeout(() => dismiss(id), action ? 10000 : 4200);
+  }, [dismiss]);
   return (
     <ToastCtx.Provider value={push}>
       {children}
@@ -156,6 +158,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div className="toast" key={t.id} data-area={t.hue}>
             <span className="dot" />
             {t.text}
+            {t.action && (
+              <button type="button" className="toast-action" onClick={() => { t.action!.onClick(); dismiss(t.id); }}>{t.action.label}</button>
+            )}
           </div>
         ))}
       </div>

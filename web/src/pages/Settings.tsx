@@ -1,27 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { NavLink, useParams } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, FolderOpen, Loader2, Plug, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, Navigate, NavLink, useParams } from "react-router-dom";
 import { GoogleButton } from "../components/GoogleButton";
-import { api, native, type Decision, type Job, type Settings, type Updates } from "../api";
+import { ThemeSwitch } from "../components/Shell";
+import { api, native, type Decision, type Faq, type Job, type McpServer, type ProviderKind, type LoginItem, type ProviderRow, type Settings, type Updates } from "../api";
 import { Field, Markdown, Notice, PageHeader, Segmented, SkeletonList, useToast } from "../components/ui";
-import { DECISION_WORDS, RISK, humanize, tool } from "../lib/tools";
-import FaqBot from "./FaqBot";
+import { ASK_ROWS, DECISION_WORDS, RISK, common, humanize, tool } from "../lib/tools";
+import SlackWatchPage from "./SlackWatch";
+import { NotesList } from "../components/NotesList";
 
 const TABS = [
   ["company", "Company"],
   ["brief", "Daily brief"],
-  ["rules", "Approval rules"],
-  ["email", "Email"],
-  ["calendar", "Calendar"],
+  ["rules", "Ask me before"],
   ["connections", "Connections"],
-  ["faq", "FAQ bot"],
   ["playbooks", "Playbooks"],
-  ["customize", "Customize"],
-  ["model", "API key"],
-  ["updates", "Updates"],
+  ["notes", "What Gabe knows"],
+  ["advanced", "Advanced"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
+/** Old tab addresses, kept working. */
+const MOVED: Record<string, string> = {
+  email: "/settings/connections", calendar: "/settings/connections", slack: "/settings/connections",
+  model: "/settings/advanced", customize: "/settings/advanced", updates: "/settings/advanced",
+  faq: "/agents/faq",
+};
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
 
 function useSave(url: string, label = "Saved") {
@@ -51,10 +55,12 @@ function SaveBtn({ m, onClick }: { m: { isPending: boolean }; onClick: () => voi
 function Company({ s }: { s: Settings }) {
   const [f, setF] = useState(s.company);
   const [name, setName] = useState(s.assistant_name);
-  const [facts, setFacts] = useState(Object.entries(s.company.facts));
+  // Shown as "Working hours"; saved under the original key (working_hours) unless renamed.
+  const [facts, setFacts] = useState(() => Object.entries(s.company.facts).map(([k, v]) => [humanize(k), v, k]));
+  const factKey = ([label, , orig]: string[]) => (orig && humanize(orig) === label ? orig : label.trim().toLowerCase().replace(/\s+/g, "_"));
   const save = useSave("/api/settings/company");
   return (
-    <Section title="Company" foot={<SaveBtn m={save} onClick={() => save.mutate({ ...f, assistant_name: name, facts: Object.fromEntries(facts) })} />}>
+    <Section title="Company" foot={<SaveBtn m={save} onClick={() => save.mutate({ ...f, assistant_name: name, facts: Object.fromEntries(facts.filter((f) => f[0].trim()).map((f) => [factKey(f), f[1]])) })} />}>
       <div className="form-grid">
         <Field label="Company name"><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Time zone"><input className="input" value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })} placeholder="Europe/Dublin" /></Field>
@@ -66,13 +72,13 @@ function Company({ s }: { s: Settings }) {
       <div className="field">
         <span>Other facts</span>
         {facts.map(([k, v], i) => (
-          <div className="row" key={i} style={{ flexWrap: "nowrap" }}>
-            <input className="input" style={{ maxWidth: 220 }} value={k} aria-label="Fact name" onChange={(e) => setFacts(facts.map((x, j) => (j === i ? [e.target.value, x[1]] : x)))} />
-            <input className="input grow" value={v} aria-label="Fact value" onChange={(e) => setFacts(facts.map((x, j) => (j === i ? [x[0], e.target.value] : x)))} />
+          <div className="row nowrap" key={i} >
+            <input className="input fact-key" value={k} aria-label="Fact name" onChange={(e) => setFacts(facts.map((x, j) => (j === i ? [e.target.value, x[1], x[2]] : x)))} />
+            <input className="input grow" value={v} aria-label="Fact value" onChange={(e) => setFacts(facts.map((x, j) => (j === i ? [x[0], e.target.value, x[2]] : x)))} />
             <button className="btn btn-ghost btn-icon btn-danger" aria-label="Remove fact" onClick={() => setFacts(facts.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
           </div>
         ))}
-        <div><button className="btn btn-sm" onClick={() => setFacts([...facts, ["", ""]])}><Plus size={15} /> Add fact</button></div>
+        <div><button className="btn btn-sm" onClick={() => setFacts([...facts, ["", "", ""]])}><Plus size={15} /> Add fact</button></div>
       </div>
     </Section>
   );
@@ -91,7 +97,7 @@ function Brief({ s }: { s: Settings }) {
       <div className="field">
         <span>Send to</span>
         {to.map((addr, i) => (
-          <div className="row" key={i} style={{ flexWrap: "nowrap" }}>
+          <div className="row nowrap" key={i} >
             <input className="input grow" type={addr.trim().toLowerCase() === "me" ? "text" : "email"} value={addr} aria-label={`Recipient ${i + 1}`}
               placeholder="name@company.com" onChange={(e) => setTo(to.map((x, j) => (j === i ? e.target.value : x)))} />
             <button className="btn btn-ghost btn-icon btn-danger" aria-label="Remove recipient" onClick={() => setTo(to.length > 1 ? to.filter((_, j) => j !== i) : [""])}><Trash2 size={16} /></button>
@@ -112,13 +118,13 @@ function Brief({ s }: { s: Settings }) {
   );
 }
 
-function DecisionPick({ value, onChange, inherit }: { value: Decision | ""; onChange: (v: Decision | "") => void; inherit?: Decision }) {
+function DecisionPick({ value, onChange, inherit, label = "Rule" }: { value: Decision | ""; onChange: (v: Decision | "") => void; inherit?: Decision; label?: string }) {
   const opts: { value: Decision | ""; label: ReactNode }[] = (["allow", "ask", "deny"] as Decision[]).map((d) => ({
     value: d,
     label: <><span className="dot" data-area={DECISION_WORDS[d].area} /> {DECISION_WORDS[d].label}</>,
   }));
   if (inherit) opts.unshift({ value: "", label: `Default (${DECISION_WORDS[inherit].label})` });
-  return <Segmented label="Rule" value={value} onChange={onChange} options={opts} />;
+  return <Segmented label={label} value={value} onChange={onChange} options={opts} />;
 }
 
 function Rules({ s }: { s: Settings }) {
@@ -127,8 +133,64 @@ function Rules({ s }: { s: Settings }) {
     Object.fromEntries(s.policy.tools.filter((t) => t.source === "tool").map((t) => [t.name, t.decision])),
   );
   const save = useSave("/api/settings/policy");
+  const qc = useQueryClient();
+  const toast = useToast();
+  const unstand = useMutation({
+    mutationFn: (id: string) => api.del<Settings>(`/api/settings/exceptions/${id}`),
+    onSuccess: (r) => { qc.setQueryData(["settings"], r); toast("Removed", "settings"); },
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const rows = new Map(s.policy.tools.map((t) => [t.name, t]));
+  // What an action does when it has no rule of its own, with the type defaults as edited here.
+  const inherited = (name: string): Decision => {
+    const t = rows.get(name)!;
+    if (t.source === "integration" || (t.source === "default" && defaults[t.risk] === s.policy.defaults[t.risk])) return t.decision;
+    return defaults[t.risk];
+  };
+  const effective = (name: string) => tools[name] ?? inherited(name);
+  const commit = (d: Record<string, Decision>, t: Record<string, Decision>) => {
+    setDefaults(d);
+    setTools(t);
+    save.mutate({ defaults: d, tools: t });
+  };
+  const setGroup = (names: string[], v: Decision) => {
+    const next = { ...tools };
+    for (const n of names) {
+      delete next[n];
+      if (inherited(n) !== v) next[n] = v;
+    }
+    commit(defaults, next);
+  };
+
   return (
     <>
+      <Section title="Ask me before Gabe">
+        {ASK_ROWS.map((r) => {
+          const names = r.tools.filter((n) => rows.has(n));
+          if (!names.length) return null;
+          const value = common(names.map(effective));
+          return (
+            <div className="rule-row" key={r.label}>
+              <span className="dot" data-area={r.area} aria-hidden="true" />
+              <div className="grow"><strong>{r.label}</strong>{!value && <div className="faint">Mixed. Set each action below.</div>}</div>
+              <DecisionPick label={r.label} value={value} onChange={(v) => v && setGroup(names, v)} />
+            </div>
+          );
+        })}
+      </Section>
+      {s.policy.exceptions.length > 0 && (
+        <Section title="Stopped asking">
+          {s.policy.exceptions.map((e) => (
+            <div className="rule-row" key={e.id}>
+              <div className="grow">
+                <strong>{e.agent} can {tool(e.tool).ask} without asking</strong>
+                <div className="faint">For {e.people.join(", ")}</div>
+              </div>
+              <button className="btn btn-sm" onClick={() => unstand.mutate(e.id)} disabled={unstand.isPending}>Ask again</button>
+            </div>
+          ))}
+        </Section>
+      )}
       <Section title="By type of action">
         {(["read", "write", "external"] as const).map((r) => (
           <div className="rule-row" key={r}>
@@ -136,23 +198,24 @@ function Rules({ s }: { s: Settings }) {
               <strong>{RISK[r].label}</strong>
               <div className="faint">{RISK[r].help}</div>
             </div>
-            <DecisionPick value={defaults[r]} onChange={(v) => setDefaults({ ...defaults, [r]: v as Decision })} />
+            <DecisionPick label={RISK[r].label} value={defaults[r]} onChange={(v) => commit({ ...defaults, [r]: v as Decision }, tools)} />
           </div>
         ))}
       </Section>
-      <Section title="Specific actions" foot={<SaveBtn m={save} onClick={() => save.mutate({ defaults, tools })} />}>
+      <Section title="Every action">
         {s.policy.tools.map((t) => (
           <div className="rule-row" key={t.name}>
             <div className="grow">
               <strong>{tool(t.name).label}</strong>
             </div>
             <DecisionPick
+              label={tool(t.name).label}
               value={tools[t.name] ?? ""}
-              inherit={defaults[t.risk]}
+              inherit={inherited(t.name)}
               onChange={(v) => {
                 const next = { ...tools };
                 if (v) next[t.name] = v; else delete next[t.name];
-                setTools(next);
+                commit(defaults, next);
               }}
             />
           </div>
@@ -216,7 +279,7 @@ function Email({ s }: { s: Settings }) {
             <div className="row">
               <GoogleButton onClick={() => connect.mutate()} disabled={job.data?.status === "running"}
                 label={(st.mailboxes ?? []).length ? "Add another Google account" : "Sign in with Google"} />
-              {job.data?.status === "running" && <span className="faint row" style={{ gap: 6 }}><Loader2 size={14} className="spin" /> Finish in your browser</span>}
+              {job.data?.status === "running" && <span className="faint row gap-8"><Loader2 size={14} className="spin" /> Finish in your browser</span>}
             </div>
           )}
         </div>
@@ -273,7 +336,7 @@ function Calendar({ s }: { s: Settings }) {
       {backend === "google" && st?.state === "disconnected" && (
         <div className="row">
           <GoogleButton onClick={() => connect.mutate()} disabled={job.data?.status === "running"} />
-          {job.data?.status === "running" && <span className="faint row" style={{ gap: 6 }}><Loader2 size={14} className="spin" /> Finish in your browser</span>}
+          {job.data?.status === "running" && <span className="faint row gap-8"><Loader2 size={14} className="spin" /> Finish in your browser</span>}
         </div>
       )}
       {job.data?.status === "error" && <Notice hue="danger" icon={AlertTriangle}>{job.data.error}</Notice>}
@@ -283,20 +346,51 @@ function Calendar({ s }: { s: Settings }) {
 
 function Connections({ s }: { s: Settings }) {
   const servers = s.integrations.find((i) => i.name === "mcp")?.servers ?? [];
+  const rows: McpServer[] = servers.some((m) => m.name === "granola") ? servers
+    : [...servers, { name: "granola", state: "sign_in", error: null, tools: 0, transport: "http", oauth: true }];
   return (
-    <Section title="MCP servers">
-      {servers.length === 0 ? <p className="muted">None.</p> : (
-        <ul className="mailboxes">
-          {servers.map((m) => (
-            <li key={m.name} data-area={m.state === "connected" ? "inbox" : "danger"}>
-              {m.state === "connected" ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
-              <span className="grow">{humanize(m.name)}</span>
-              <span className="faint">{m.state === "connected" ? `${m.tools} ${m.tools === 1 ? "action" : "actions"}` : m.error}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+    <Section title="Other services">
+      <ul className="mailboxes">
+        {rows.map((m) => <ServerRow key={m.name} m={m} />)}
+      </ul>
     </Section>
+  );
+}
+
+function ServerRow({ m }: { m: McpServer }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const jobName = `mcp-${m.name}`;
+  const job = useQuery({
+    queryKey: ["job", jobName],
+    queryFn: () => api.get<Job>(`/api/jobs/${jobName}`),
+    enabled: !!m.oauth,
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 2000 : false),
+  });
+  useEffect(() => {
+    if (job.data?.status === "done") qc.invalidateQueries({ queryKey: ["settings"] });
+  }, [job.data?.status, qc]);
+  const signIn = useMutation({
+    mutationFn: () => api.post<Job>(`/api/settings/mcp/${m.name}/sign-in`),
+    onSuccess: (j) => qc.setQueryData(["job", jobName], j),
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const signOut = useMutation({
+    mutationFn: () => api.post(`/api/settings/mcp/${m.name}/sign-out`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["settings"] }); toast(`${humanize(m.name)} disconnected`, "inbox"); },
+  });
+  const ok = m.state === "connected";
+  const running = job.data?.status === "running";
+  return (
+    <li data-area={ok ? "inbox" : m.state === "sign_in" ? undefined : "danger"}>
+      {ok ? <CheckCircle2 size={17} /> : m.state === "sign_in" ? <Plug size={17} /> : <AlertTriangle size={17} />}
+      <span className="grow">{humanize(m.name)}</span>
+      {running ? <span className="faint row gap-8"><Loader2 size={14} className="spin" /> Finish in your browser</span>
+        : job.data?.status === "error" && !ok ? <span className="faint">{job.data.error}</span>
+        : <span className="faint">{ok ? `${m.tools} ${m.tools === 1 ? "action" : "actions"}` : m.state === "sign_in" ? "" : m.error}</span>}
+      {m.oauth && !ok && !running && <button className="btn btn-sm" onClick={() => signIn.mutate()}>Connect</button>}
+      {m.oauth && ok && <button className="btn btn-ghost btn-sm" onClick={() => confirm(`Disconnect ${humanize(m.name)}?`) && signOut.mutate()}>Disconnect</button>}
+    </li>
   );
 }
 
@@ -312,9 +406,8 @@ function Customize({ s }: { s: Settings }) {
   return (
     <Section title="Claude Code">
       {s.claude_code.installed ? (
-        <div className="row" style={{ flexWrap: "nowrap" }}>
-          <code className="grow faint" style={{ overflowWrap: "anywhere" }}>{s.claude_code.folder}</code>
-          <button className="btn btn-primary" onClick={() => open.mutate()} disabled={open.isPending}>
+        <div>
+          <button className="btn btn-primary" onClick={() => open.mutate()} disabled={open.isPending} title={s.claude_code.folder}>
             <SquareTerminal size={15} /> Open in Claude Code
           </button>
         </div>
@@ -354,7 +447,7 @@ function Playbooks({ s }: { s: Settings }) {
             <li key={p.name}><button aria-current={sel === p.name} onClick={() => setSel(p.name)}>{humanize(p.name)}</button></li>
           ))}
         </ul>
-        <div style={{ padding: 10 }}><button className="btn btn-sm" style={{ width: "100%" }} onClick={() => { setSel(null); setName(""); setText(""); }}><Plus size={15} /> New playbook</button></div>
+        <div className="pad-12"><button className="btn btn-sm w-full" onClick={() => { setSel(null); setName(""); setText(""); }}><Plus size={15} /> New playbook</button></div>
       </nav>
       <Section title={sel ? humanize(sel) : "New playbook"} foot={
         <>
@@ -365,7 +458,7 @@ function Playbooks({ s }: { s: Settings }) {
       }>
         <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. client-onboarding" /></Field>
         <div className="field">
-          <div className="row" style={{ justifyContent: "space-between" }}>
+          <div className="row between">
             <span>Instructions</span>
             <Segmented label="Mode" value={preview ? "p" : "e"} onChange={(v) => setPreview(v === "p")} options={[{ value: "e", label: "Write" }, { value: "p", label: "Preview" }]} />
           </div>
@@ -378,34 +471,175 @@ function Playbooks({ s }: { s: Settings }) {
   );
 }
 
-function ApiKey({ s }: { s: Settings }) {
+const PRESETS: { id: string; label: string; kind: ProviderKind; base_url: string; key: boolean; completion?: boolean }[] = [
+  { id: "openai", label: "OpenAI", kind: "openai_compatible", base_url: "https://api.openai.com/v1", key: true, completion: true },
+  { id: "openrouter", label: "OpenRouter", kind: "openai_compatible", base_url: "https://openrouter.ai/api/v1", key: true },
+  { id: "gemini", label: "Google Gemini", kind: "openai_compatible", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key: true },
+  { id: "zai", label: "Z.ai (GLM)", kind: "openai_compatible", base_url: "https://api.z.ai/api/paas/v4", key: true },
+  { id: "deepseek", label: "DeepSeek", kind: "openai_compatible", base_url: "https://api.deepseek.com/v1", key: true },
+  { id: "local", label: "Local server", kind: "openai_compatible", base_url: "http://localhost:8000/v1", key: false },
+  { id: "anthropic2", label: "Anthropic (another key)", kind: "anthropic", base_url: "", key: true },
+  { id: "custom", label: "Other (OpenAI-compatible)", kind: "openai_compatible", base_url: "", key: true },
+];
+const TIER_ROWS = [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]] as const;
+
+const splitRef = (ref: string, names: string[], main: string): [string, string] => {
+  const i = ref.indexOf(":");
+  return i > 0 && names.includes(ref.slice(0, i)) ? [ref.slice(0, i), ref.slice(i + 1)] : [main, ref];
+};
+
+function useModelsSave() {
   const qc = useQueryClient();
   const toast = useToast();
-  const [key, setKey] = useState("");
-  const save = useMutation({
-    mutationFn: (k: string) => api.put<{ key_set: boolean }>("/api/settings/api-key", { key: k }),
-    onSuccess: (r) => { setKey(""); qc.invalidateQueries({ queryKey: ["settings"] }); toast(r.key_set ? "Key saved" : "Key removed", "settings"); },
+  return (label: string) => ({
+    onSuccess: (s: Settings) => { qc.setQueryData(["settings"], s); toast(label, "settings"); },
     onError: (e: Error) => toast(e.message, "danger"),
   });
-  const set = !!s.provider.key_set;
+}
+
+function ProviderRow({ p, s, onModels }: { p: ProviderRow; s: Settings; onModels: (name: string, ids: string[]) => void }) {
+  const toast = useToast();
+  const done = useModelsSave();
+  const [key, setKey] = useState("");
+  const body = { kind: p.kind, base_url: p.base_url, needs_key: p.key_set !== null, max_tokens_param: p.max_tokens_param };
+  const save = useMutation({ mutationFn: (k: string) => api.put<Settings>(`/api/settings/providers/${p.name}`, { ...body, key: k }), ...done("Key saved") });
+  const remove = useMutation({ mutationFn: () => api.del<Settings>(`/api/settings/providers/${p.name}`), ...done("Removed") });
+  const check = useMutation({
+    mutationFn: () => api.get<{ models: string[] }>(`/api/settings/providers/${p.name}/models`),
+    onSuccess: (r) => { onModels(p.name, r.models); toast(`${p.name}: ${r.models.length} models`, "settings"); },
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const keyEditable = !p.main || (p.kind === "anthropic" && !p.base_url);
   return (
-    <Section title="API key">
-      {set && <Notice hue="tasks" icon={CheckCircle2} title={s.desktop ? "Saved in your keychain" : "Set"} action={
-        <button className="btn btn-sm" onClick={() => confirm("Remove the API key?") && save.mutate("")}>Remove</button>
-      } />}
-      <form className="row" style={{ flexWrap: "nowrap" }} onSubmit={(e) => { e.preventDefault(); if (key.trim()) save.mutate(key.trim()); }}>
-        <input className="input grow" type="password" autoComplete="off" spellCheck={false} placeholder={set ? "Replace key" : "Paste your Anthropic API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label="API key" />
-        <button className="btn btn-primary" disabled={!key.trim() || save.isPending}>Save</button>
-      </form>
+    <div className="stack gap-8">
+      <div className="row nowrap">
+        <strong>{p.name}</strong>
+        <span className="muted mono grow ellipsis">{p.base_url || (p.kind === "anthropic" ? "Anthropic" : "")}</span>
+        {p.key_set === false && <span className="chip" data-area="danger">No key</span>}
+        <button className="btn btn-sm" onClick={() => check.mutate()} disabled={check.isPending}>
+          {check.isPending ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />} Check
+        </button>
+        {!p.main && <button className="btn btn-ghost btn-icon btn-danger" aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}?`) && remove.mutate()}><Trash2 size={16} /></button>}
+      </div>
+      {keyEditable && p.key_set !== null && (
+        <form className="row nowrap" onSubmit={(e) => { e.preventDefault(); if (key.trim()) { save.mutate(key.trim()); setKey(""); } }}>
+          <input className="input grow" type="password" autoComplete="off" spellCheck={false} placeholder={p.key_set ? "Replace key" : "API key"} value={key} onChange={(e) => setKey(e.target.value)} aria-label={`${p.name} API key`} />
+          <button className="btn" disabled={!key.trim() || save.isPending}>Save</button>
+          {p.key_set && p.main && <button type="button" className="btn btn-ghost" onClick={() => confirm("Remove the API key?") && save.mutate("")}>Remove</button>}
+        </form>
+      )}
+      {s.desktop && p.key_set && p.main && <small className="muted">Saved in your keychain</small>}
+    </div>
+  );
+}
+
+function AddProvider({ taken }: { taken: string[] }) {
+  const done = useModelsSave();
+  const [preset, setPreset] = useState(PRESETS[0]);
+  const [name, setName] = useState(PRESETS[0].id);
+  const [url, setUrl] = useState(PRESETS[0].base_url);
+  const [key, setKey] = useState("");
+  const pick = (id: string) => {
+    const p = PRESETS.find((x) => x.id === id)!;
+    setPreset(p); setUrl(p.base_url);
+    let n = p.id === "anthropic2" ? "anthropic2" : p.id, i = 2;
+    while (taken.includes(n)) n = `${p.id}${i++}`;
+    setName(n);
+  };
+  const add = useMutation({
+    mutationFn: () => api.put<Settings>(`/api/settings/providers/${name.trim()}`, {
+      kind: preset.kind, base_url: url.trim(), key: preset.key ? key.trim() : undefined, needs_key: preset.key,
+      max_tokens_param: preset.completion ? "max_completion_tokens" : "max_tokens",
+    }),
+    ...done("Provider added"),
+  });
+  const ok = name.trim() && !taken.includes(name.trim()) && (preset.kind === "anthropic" || url.trim()) && (!preset.key || key.trim());
+  return (
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ok) add.mutate(undefined, { onSuccess: () => { setKey(""); pick(preset.id); } }); }}>
+      <div className="form-grid">
+        <Field label="Provider">
+          <select className="select" value={preset.id} onChange={(e) => pick(e.target.value)}>
+            {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
+        </Field>
+        <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} /></Field>
+        {preset.kind !== "anthropic" && <Field label="Address"><input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/v1" /></Field>}
+        {preset.key && <Field label="API key"><input className="input" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} /></Field>}
+      </div>
+      <div><button className="btn" disabled={!ok || add.isPending}>{add.isPending ? <Loader2 size={15} className="spin" /> : <Plus size={15} />} Add provider</button></div>
+    </form>
+  );
+}
+
+function price(s: Settings, provider: string, model: string) {
+  const p = s.models.pricing[`${provider}:${model}`] ?? s.models.pricing[model];
+  return p ? `$${p.input} / $${p.output}` : "";
+}
+
+function ModelChoice({ value, onChange, s, found, label }: { value: [string, string]; onChange: (v: [string, string]) => void; s: Settings; found: Record<string, string[]>; label: string }) {
+  const [prov, model] = value;
+  const list = `models-${label}`;
+  return (
+    <tr>
+      <td><strong>{label}</strong></td>
+      <td>
+        <select className="select" aria-label={`${label} provider`} value={prov} onChange={(e) => onChange([e.target.value, model])}>
+          {s.models.providers.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+        </select>
+      </td>
+      <td>
+        <input className="input mono" aria-label={`${label} model`} list={list} value={model} onChange={(e) => onChange([prov, e.target.value])} />
+        <datalist id={list}>{(found[prov] ?? []).map((m) => <option key={m} value={m} />)}</datalist>
+      </td>
+      <td className="muted mono nobreak">{price(s, prov, model)}</td>
+    </tr>
+  );
+}
+
+function Models({ s, found }: { s: Settings; found: Record<string, string[]> }) {
+  const names = s.models.providers.map((p) => p.name);
+  const main = s.models.providers.find((p) => p.main)?.name ?? names[0];
+  const init = () => ({
+    gabe: splitRef(s.models.gabe, names, main),
+    ...Object.fromEntries(TIER_ROWS.map(([t]) => [t, splitRef(s.models.tiers[t] ?? "", names, main)])),
+  }) as Record<string, [string, string]>;
+  const [f, setF] = useState(init);
+  useEffect(() => setF(init()), [JSON.stringify(s.models)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const done = useModelsSave();
+  const save = useMutation({
+    mutationFn: () => api.put<Settings>("/api/settings/models", {
+      gabe: f.gabe.join(":"),
+      tiers: Object.fromEntries(TIER_ROWS.map(([t]) => [t, f[t][1].trim() ? f[t].join(":") : ""])),
+    }),
+    ...done("Saved"),
+  });
+  return (
+    <Section title="Models" foot={<SaveBtn m={save} onClick={() => save.mutate()} />}>
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th /><th>Provider</th><th>Model</th><th>$/M in / out</th></tr></thead>
+          <tbody>
+            <ModelChoice label={s.assistant_name} value={f.gabe} onChange={(v) => setF({ ...f, gabe: v })} s={s} found={found} />
+            {TIER_ROWS.map(([t, label]) => <ModelChoice key={t} label={label} value={f[t]} onChange={(v) => setF({ ...f, [t]: v })} s={s} found={found} />)}
+          </tbody>
+        </table>
+      </div>
     </Section>
   );
 }
 
 function Model({ s }: { s: Settings }) {
   const total = s.usage.reduce((a, d) => ({ input: a.input + d.input, output: a.output + d.output }), { input: 0, output: 0 });
+  const [found, setFound] = useState<Record<string, string[]>>({});
   return (
-    <div className="stack">
-      {s.provider.kind === "anthropic" && <ApiKey s={s} />}
+    <>
+      {s.models.error && <Notice hue="danger" icon={AlertTriangle} title={s.models.error} />}
+      <Section title="Providers">
+        {s.models.providers.map((p) => <ProviderRow key={p.name} p={p} s={s} onModels={(n, ids) => setFound({ ...found, [n]: ids })} />)}
+        <hr className="divider" />
+        <AddProvider taken={s.models.providers.map((p) => p.name)} />
+      </Section>
+      {s.models.providers.length > 0 && <Models s={s} found={found} />}
       <Section title="Usage (last 30 days)">
         {s.usage.length === 0 ? <p className="muted">No usage recorded yet.</p> : (
           <>
@@ -417,7 +651,7 @@ function Model({ s }: { s: Settings }) {
           </>
         )}
       </Section>
-    </div>
+    </>
   );
 }
 
@@ -437,6 +671,7 @@ function UpdatesTab() {
   const check = useMutation({ mutationFn: () => api.post<Updates>("/api/updates/check"), onSuccess: set, onError });
   const install = useMutation({ mutationFn: () => api.post<Updates>("/api/updates/install"), onSuccess: set, onError });
   const auto = useMutation({ mutationFn: (v: boolean) => api.put<Updates>("/api/updates/settings", { auto: v }), onSuccess: set, onError });
+  const channel = useMutation({ mutationFn: (v: Updates["channel"]) => api.put<Updates>("/api/updates/settings", { channel: v }), onSuccess: set, onError });
   const [token, setToken] = useState("");
   const saveToken = useMutation({
     mutationFn: (t: string) => api.put<Updates>("/api/updates/token", { token: t }),
@@ -447,7 +682,7 @@ function UpdatesTab() {
   if (!u) return <div className="panel"><SkeletonList rows={3} /></div>;
   const busy = u.state === "installing" || install.isPending;
   return (
-    <div className="stack">
+    <>
       <Section title="Version" foot={u.supported && (
         <>
           <button className="btn" onClick={() => check.mutate()} disabled={check.isPending || busy}>
@@ -463,9 +698,9 @@ function UpdatesTab() {
       )}>
         <table className="table">
           <tbody>
-            <tr><th>Installed</th><td><code>{short(u.installed.commit)}</code> <span className="faint">{when(u.installed.built)}</span></td></tr>
-            {u.latest && <tr><th>Latest</th><td><code>{short(u.latest.sha)}</code> {u.latest.message} <span className="faint">{when(u.latest.date)}</span></td></tr>}
-            <tr><th>Source</th><td><code>{u.repo}</code> · <code>{u.branch}</code></td></tr>
+            <tr><th>Installed</th><td>Gabe {u.installed.version} <span className="faint"><code>{short(u.installed.commit)}</code> {when(u.installed.built)}</span></td></tr>
+            {u.latest && <tr><th>Latest</th><td>{u.latest.version ? `Gabe ${u.latest.version}` : <code>{short(u.latest.sha)}</code>} {u.latest.message} <span className="faint">{when(u.latest.date)}</span></td></tr>}
+            <tr><th>Source</th><td><code>{u.repo}</code> · <code>{u.kind === "source" ? u.branch : u.channel}</code></td></tr>
           </tbody>
         </table>
         {!u.supported && <Notice hue="settings" icon={AlertTriangle}>This copy can't update itself.</Notice>}
@@ -476,7 +711,7 @@ function UpdatesTab() {
         {u.state === "available" && (u.commits?.length ?? 0) > 0 && (
           <div className="field">
             <span>{u.behind} new</span>
-            <ul className="stack" style={{ gap: 4 }}>
+            <ul className="stack gap-4">
               {u.commits!.map((c) => <li key={c.sha}><code className="faint">{short(c.sha)}</code> {c.message}</li>)}
             </ul>
           </div>
@@ -484,36 +719,101 @@ function UpdatesTab() {
       </Section>
       {u.supported && u.kind !== "source" && (
         <Section title="Automatic updates">
-          <Segmented label="Automatic updates" value={u.auto ? "on" : "off"} onChange={(v) => auto.mutate(v === "on")} options={[
-            { value: "on", label: "Install when idle" },
-            { value: "off", label: "Ask first" },
-          ]} />
+          <div className="row">
+            <Segmented label="Update channel" value={u.channel} onChange={(v) => channel.mutate(v)} options={[
+              { value: "stable", label: "Stable" },
+              { value: "beta", label: "Beta" },
+            ]} />
+            <Segmented label="Automatic updates" value={u.auto ? "on" : "off"} onChange={(v) => auto.mutate(v === "on")} options={[
+              { value: "on", label: "Install when idle" },
+              { value: "off", label: "Ask first" },
+            ]} />
+          </div>
         </Section>
       )}
-      {u.supported && (u.kind === "windows_app" || u.token) && (
+      {u.supported && u.token && (
         <Section title="GitHub token">
           {u.token && <Notice hue="tasks" icon={CheckCircle2} title={{ keychain: "Saved in your keychain", env: "From the environment", gh: "From the GitHub CLI" }[u.token]} action={
             u.token === "keychain" && <button className="btn btn-sm" onClick={() => confirm("Remove the GitHub token?") && saveToken.mutate("")}>Remove</button>
           } />}
-          <form className="row" style={{ flexWrap: "nowrap" }} onSubmit={(e) => { e.preventDefault(); if (token.trim()) saveToken.mutate(token.trim()); }}>
+          <form className="row nowrap" onSubmit={(e) => { e.preventDefault(); if (token.trim()) saveToken.mutate(token.trim()); }}>
             <input className="input grow" type="password" autoComplete="off" spellCheck={false} placeholder={u.token ? "Replace token" : "github_pat_…"} value={token} onChange={(e) => setToken(e.target.value)} aria-label="GitHub token" />
             <button className="btn btn-primary" disabled={!token.trim() || saveToken.isPending}>Save</button>
           </form>
         </Section>
       )}
-    </div>
+    </>
   );
 }
 
+const FAQ_STATE: Record<Faq["status"]["state"], string> = { off: "Off", missing_tokens: "Needs tokens", connecting: "Connecting", connected: "Connected", error: "Can't connect" };
+
+/** The FAQ bot is its own Slack app, set up on its own page. */
+function FaqBotSlack() {
+  const { data: f } = useQuery({ queryKey: ["faq"], queryFn: () => api.get<Faq>("/api/faq") });
+  if (!f) return null;
+  const st = f.enabled ? f.status?.state ?? "off" : "off";
+  return (
+    <Section title="FAQ bot in Slack">
+      <div className="row gap-8">
+        <span className="grow">{FAQ_STATE[st] ?? "Off"}{f.enabled && f.status?.workspace ? ` · ${f.status.workspace}` : ""}</span>
+        <Link className="btn btn-sm" to="/agents/faq">Open</Link>
+      </div>
+    </Section>
+  );
+}
+
+function ConnectionsTab({ s }: { s: Settings }) {
+  return <><Email s={s} /><Calendar s={s} /><SlackWatchPage /><FaqBotSlack /><Connections s={s} /></>;
+}
+
+function NotesTab(_: { s: Settings }) {
+  return <NotesList />;
+}
+
+function ThisComputer() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data: li } = useQuery({ queryKey: ["login-item"], queryFn: () => api.get<LoginItem>("/api/settings/login-item") });
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.put<LoginItem>("/api/settings/login-item", { enabled }),
+    onSuccess: (d) => qc.setQueryData(["login-item"], d),
+    onError: (e: Error) => toast(e.message, "danger"),
+  });
+  const nat = native();
+  if (!li?.supported && !nat) return null;
+  return (
+    <Section title="This computer">
+      <div className="row">
+        {li?.supported && (
+          <Segmented label="Open at sign-in" value={li.enabled ? "on" : "off"} onChange={(v) => save.mutate(v === "on")} options={[
+            { value: "on", label: "Open at sign-in" },
+            { value: "off", label: "Only when I open it" },
+          ]} />
+        )}
+        <span className="grow" />
+        {nat && <button className="btn" onClick={() => nat.open_logs()}><FolderOpen size={15} /> Logs</button>}
+      </div>
+    </Section>
+  );
+}
+
+function Advanced({ s }: { s: Settings }) {
+  return <><Model s={s} /><Customize s={s} /><UpdatesTab /><ThisComputer /></>;
+}
+
 export default function SettingsPage() {
-  const { tab = "company" } = useParams<{ tab: Tab }>();
+  const { tab = "company" } = useParams<{ tab: string }>();
   const { data, isLoading, error } = useQuery({ queryKey: ["settings"], queryFn: () => api.get<Settings>("/api/settings") });
-  const Body = { company: Company, brief: Brief, rules: Rules, email: Email, calendar: Calendar, connections: Connections, faq: FaqBot, playbooks: Playbooks, customize: Customize, model: Model, updates: UpdatesTab }[tab as Tab] ?? Company;
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => { tabs.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
+  if (MOVED[tab]) return <Navigate to={MOVED[tab]} replace />;
+  const Body = { company: Company, brief: Brief, rules: Rules, connections: ConnectionsTab, playbooks: Playbooks, notes: NotesTab, advanced: Advanced }[tab as Tab] ?? Company;
   return (
     <>
-      <PageHeader area="settings" />
+      <PageHeader area="settings" actions={<ThemeSwitch />} />
       <div className="settings">
-        <nav className="settings-tabs" aria-label="Settings sections" data-area="settings">
+        <nav ref={tabs} className="settings-tabs" aria-label="Settings sections" data-area="settings">
           {TABS.map(([id, label]) => <NavLink key={id} to={`/settings/${id}`} className={tab === id ? "active" : undefined}>{label}</NavLink>)}
         </nav>
         <div className="grow">

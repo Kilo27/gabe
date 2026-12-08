@@ -2,7 +2,9 @@
 OpenAI-compatible /v1/chat/completions endpoint with tool calling.
 
 This is the path to running Gabe fully on-prem. Point `base_url` at the
-local server; nothing else in Gabe changes.
+local server; nothing else in Gabe changes. The same API is offered by most hosted
+providers (OpenAI, OpenRouter, Z.ai, DeepSeek, Gemini's OpenAI endpoint), so one of
+these per provider under `providers:` lets Gabe use any of their models.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from typing import Any
 
 import httpx
 
+from gabe.providers.base import expand
 from gabe.providers.base import Conversation, Provider, StepResult, ToolCall, ToolResult
 from gabe.tools.registry import Tool
 
@@ -26,24 +29,32 @@ class OpenAICompatibleProvider(Provider):
         model: str = "glm",
         api_key: str = "EMPTY",
         max_tokens: int = 8192,
-        max_tokens_param: str = "max_tokens",  # OpenAI's newer models need "max_completion_tokens"
         timeout: float = 600.0,
         extra_body: dict[str, Any] | None = None,
+        max_tokens_param: str = "max_tokens",
+        headers: dict[str, str] | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.model = model
         self.max_tokens = max_tokens
-        self.max_tokens_param = max_tokens_param
         self.extra_body = extra_body or {}
+        # OpenAI's newer models take `max_completion_tokens` and refuse `max_tokens`.
+        self.max_tokens_param = max_tokens_param
         self.http = httpx.Client(
-            base_url=base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {api_key}"},
+            base_url=expand(base_url).rstrip("/"),
+            headers={"Authorization": f"Bearer {expand(api_key) or 'EMPTY'}",
+                     **{k: expand(v) for k, v in (headers or {}).items()}},
             timeout=timeout,
             transport=transport,
         )
 
     def start(self, system: str, tools: list[Tool]) -> Conversation:
         return OpenAICompatibleConversation(self, system, tools)
+
+    def list_models(self) -> list[str]:
+        resp = self.http.get("/models", timeout=20)
+        resp.raise_for_status()
+        return sorted(str(m["id"]) for m in resp.json().get("data") or [] if m.get("id"))
 
     def with_model(self, model: str) -> "OpenAICompatibleProvider":
         if model == self.model:

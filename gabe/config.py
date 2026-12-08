@@ -39,6 +39,8 @@ class Config:
     own_tools: list[str] = field(default_factory=lambda: list(DEFAULT_OWN_TOOLS))
     company: dict[str, Any] = field(default_factory=dict)
     provider: dict[str, Any] = field(default_factory=lambda: {"kind": "anthropic"})
+    # Other providers by name; Gabe's model and each tier can be "<name>:<model>" on any of them.
+    providers: dict[str, dict[str, Any]] = field(default_factory=dict)
     data_dir: Path = Path("data")
     playbooks_dir: Path | None = None
     integrations: list[IntegrationSpec] = field(default_factory=list)
@@ -61,6 +63,12 @@ class Config:
         ])
 
     pricing: dict[str, dict[str, float]] = field(default_factory=dict)  # model -> $/M tokens
+
+    def make_provider(self):
+        """Every configured provider behind one Provider (gabe/providers)."""
+        from gabe.providers import make_provider
+
+        return make_provider(self.provider, self.providers)
 
     def playbooks(self) -> list[tuple[str, str]]:
         if not self.playbooks_dir or not self.playbooks_dir.is_dir():
@@ -107,6 +115,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         own_tools=list((raw.get("assistant") or {}).get("own_tools", DEFAULT_OWN_TOOLS)),
         company=raw.get("company") or {},
         provider=raw.get("provider") or {"kind": "anthropic"},
+        providers={str(k): dict(v or {}) for k, v in (raw.get("providers") or {}).items()},
         data_dir=rel(raw.get("data_dir", "../data")),
         playbooks_dir=rel(raw.get("playbooks_dir")),
         integrations=integrations,

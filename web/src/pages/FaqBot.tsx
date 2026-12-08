@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, Hash, Loader2, Lock, MessageCircleQuestion, Send, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, BookPlus, CheckCircle2, ChevronDown, ChevronRight, Copy, ExternalLink, FileText, Hash, Loader2, Lock, MessageCircleQuestion, Send, Trash2, Upload } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { api, native, type Faq, type FaqAnswer, type FaqChannel, type FaqDoc, type FaqQuestion } from "../api";
@@ -27,7 +27,7 @@ const STATUS: Record<string, { label: string; hue: "tasks" | "approvals" | "dang
 
 function Section({ title, children, foot, aside }: { title: string; children: ReactNode; foot?: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="panel" data-area="settings">
+    <section className="panel" data-area="agents">
       <div className="panel-head"><span className="swatch" /><h2 className="grow">{title}</h2>{aside}</div>
       <div className="panel-pad stack">{children}</div>
       {foot && <div className="panel-foot">{foot}</div>}
@@ -67,27 +67,27 @@ function DocRow({ d }: { d: FaqDoc }) {
   });
   const del = useFaqMutation(() => api.del(`/api/faq/documents/${encodeURIComponent(d.name)}`), "Document removed");
   return (
-    <li data-area={d.error ? "danger" : "settings"} style={{ display: "block", padding: 0 }}>
+    <li data-area={d.error ? "danger" : "settings"} className="flush">
       <div className="faq-doc">
         <button className="faq-q" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           <FileText size={16} />
           <span className="grow faq-q-text">{d.name}</span>
-          <span className="faint" style={{ whiteSpace: "nowrap" }}>
+          <span className="faint nobreak">
             {d.error ? d.error : d.questions ? plural(d.questions, "question") : plural(d.entries, "passage")}
           </span>
         </button>
         <button className="btn btn-ghost btn-icon btn-danger" aria-label={`Remove ${d.name}`} onClick={() => confirm(`Remove ${d.name}?`) && del.mutate(undefined)}><Trash2 size={16} /></button>
       </div>
       {open && (
-        <div style={{ padding: "0 14px 12px 40px" }}>
+        <div className="inset-icon">
           {items.isLoading ? <Loader2 size={15} className="spin" /> : (
-            <div className="stack" style={{ gap: 10 }}>
+            <div className="stack gap-12">
               {(items.data?.items ?? []).map((e) => (
                 <div key={e.id}>
                   {e.question ? <strong>{e.question}</strong> : null}
                   {e.section && <span className="faint"> · {e.section}</span>}
-                  <div className="muted" style={{ whiteSpace: "pre-wrap" }}>{e.answer}</div>
+                  <div className="muted pre-wrap">{e.answer}</div>
                 </div>
               ))}
             </div>
@@ -127,7 +127,7 @@ function Documents({ f }: { f: Faq }) {
         <button className="btn btn-primary" onClick={() => input.current?.click()} disabled={busy}>
           {busy ? <Loader2 size={15} className="spin" /> : <Upload size={15} />} Upload
         </button>
-        <span className="faint" style={{ marginLeft: 10 }}>.txt .md .docx .csv .json</span>
+        <span className="faint ml-8">.txt .md .docx .csv .json</span>
       </div>
     </Section>
   );
@@ -143,7 +143,7 @@ function TryIt({ f }: { f: Faq }) {
   const r = ask.data;
   return (
     <Section title="Try it">
-      <form className="row" style={{ flexWrap: "nowrap" }} onSubmit={(e) => { e.preventDefault(); if (q.trim()) ask.mutate(q.trim()); }}>
+      <form className="row nowrap" onSubmit={(e) => { e.preventDefault(); if (q.trim()) ask.mutate(q.trim()); }}>
         <input className="input grow" value={q} onChange={(e) => setQ(e.target.value)} placeholder="How do I get a refund?" aria-label="Customer question" disabled={!f.documents.length} />
         <button className="btn btn-primary" disabled={!q.trim() || ask.isPending || !f.documents.length}>
           {ask.isPending ? <Loader2 size={15} className="spin" /> : <Send size={15} />} Ask
@@ -153,7 +153,7 @@ function TryIt({ f }: { f: Faq }) {
         <div className="letter">
           <div className="letter-body">{r.text}</div>
           {r.used.length > 0 && (
-            <div className="row" style={{ gap: 6, marginTop: 12 }}>
+            <div className="row gap-8 mt-12">
               {r.used.map((u) => <Chip key={u.id} hue="settings" title={u.source}>{u.question || u.source}</Chip>)}
             </div>
           )}
@@ -170,10 +170,10 @@ function TryIt({ f }: { f: Faq }) {
   );
 }
 
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Check({ label, checked, onChange, disabled, title }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
   return (
-    <label className="check">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> {label}
+    <label className="check" title={title}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /> {label}
     </label>
   );
 }
@@ -192,7 +192,7 @@ function Tokens({ f }: { f: Faq }) {
   const openNew = () => (native() ? native()!.open_url(NEW_APP_URL) : window.open(NEW_APP_URL, "_blank", "noopener"));
   const tokenRow = (label: string, set: boolean, value: string, setValue: (v: string) => void, key: string, prefix: string) => (
     <Field label={label}>
-      <div className="row" style={{ flexWrap: "nowrap" }}>
+      <div className="row nowrap">
         <input className="input grow" type="password" autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)}
           placeholder={set ? "Saved · replace" : `${prefix}…`} aria-label={label} />
         {set && !value && <button className="btn btn-sm" type="button" onClick={() => confirm(`Remove the ${label.toLowerCase()}?`) && save.mutate({ [key]: "" })}>Remove</button>}
@@ -222,7 +222,7 @@ function Tokens({ f }: { f: Faq }) {
   );
 }
 
-/** Which channels Gabe answers in: every one it's in, or the ones ticked here. */
+/** Which channels the FAQ bot answers in: every one it's in, or the ones ticked here. */
 function ChannelPicker({ connected, value, onChange, joined }: {
   connected: boolean; value: string[]; onChange: (v: string[]) => void; joined: Record<string, string>;
 }) {
@@ -263,7 +263,7 @@ function ChannelPicker({ connected, value, onChange, joined }: {
                     <span className="faq-q-text">{c.name}</span>
                   </label>
                   {state === "joined" ? <Chip hue="tasks" dot>Joined</Chip>
-                    : (state === "needs_invite" || (isOn(c) && !c.member)) ? <Chip hue="approvals" dot title={`Type /invite @Gabe in #${c.name}`}>Invite Gabe</Chip>
+                    : (state === "needs_invite" || (isOn(c) && !c.member)) ? <Chip hue="approvals" dot title={`Type /invite @FAQ bot in #${c.name}`}>Invite the bot</Chip>
                     : c.member ? <span className="faint">In channel</span> : null}
                 </li>
               );
@@ -342,7 +342,7 @@ function SlackSection({ f }: { f: Faq }) {
           </select>
         </Field>
       </div>
-      <div className="row" style={{ gap: 22 }}>
+      <div className="row gap-24">
         <Check label="Direct messages" checked={form.direct_messages} onChange={(v) => set({ direct_messages: v })} />
         <Check label="Follow-ups in its threads" checked={form.follow_ups} onChange={(v) => set({ follow_ups: v })} />
       </div>
@@ -369,11 +369,56 @@ function SlackSection({ f }: { f: Faq }) {
   );
 }
 
+/** A question the bot couldn't answer that isn't in the FAQ yet. */
+const isGap = (q: FaqQuestion) => q.outcome === "unanswered" && !q.resolved?.saved;
+
+function outcomeChip(q: FaqQuestion) {
+  if (q.outcome === "unanswered") {
+    if (q.resolved?.saved) return { label: "In FAQ", hue: "tasks" as const };
+    if (q.resolved?.posted) return { label: "Replied", hue: "tasks" as const };
+    if (q.team_replies?.length) return { label: "Team replied", hue: "approvals" as const };
+  }
+  return OUTCOMES[q.outcome] ?? { label: q.outcome, hue: "neutral" as const };
+}
+
+/** Answer a missed question: save it to the FAQ, post it in the customer's thread, or both. */
+function AnswerForm({ q, f }: { q: FaqQuestion; f: Faq }) {
+  const team = q.team_replies ?? [];
+  const blocked = f.reply_rule === "deny" ? "Blocked by rules" : f.status.state !== "connected" ? "Slack isn't connected" : "";
+  const [question, setQuestion] = useState(q.resolved?.question ?? q.text);
+  const [answer, setAnswer] = useState(q.resolved?.answer ?? team.map((r) => r.text).join("\n\n"));
+  const [reply, setReply] = useState(!blocked && !q.resolved?.posted && team.length === 0);
+  const [save, setSave] = useState(true);
+  const done = reply && save ? "Sent and saved" : reply ? "Sent" : "Saved to FAQ";
+  const send = useFaqMutation(() => api.post<Faq>(`/api/faq/questions/${q.id}/answer`, {
+    question: question.trim(), answer: answer.trim(), reply: reply && !blocked, save,
+  }), done);
+  const names = [...new Set(team.map((r) => r.user_name))].join(", ");
+  return (
+    <form className="stack mt-12" onSubmit={(e) => { e.preventDefault(); send.mutate(undefined); }}>
+      {save && <Field label="Question"><input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} /></Field>}
+      <Field label="Answer" hint={team.length > 0 && !q.resolved ? `From ${names}` : undefined}>
+        <textarea className="textarea" rows={4} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+      </Field>
+      <div className="row gap-24">
+        <Check label="Reply in Slack" checked={reply && !blocked} onChange={setReply} disabled={!!blocked} title={blocked || undefined} />
+        <Check label="Add to FAQ" checked={save} onChange={setSave} />
+      </div>
+      <div>
+        <button className="btn btn-primary" disabled={send.isPending || !answer.trim() || (save && !question.trim()) || !((reply && !blocked) || save)}>
+          {send.isPending ? <Loader2 size={15} className="spin" /> : reply && !blocked ? <Send size={15} /> : <BookPlus size={15} />}
+          {reply && !blocked && save ? "Send and save" : reply && !blocked ? "Send" : "Save"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function Questions({ f }: { f: Faq }) {
   const [filter, setFilter] = useState<"all" | "unanswered">("all");
   const [open, setOpen] = useState<string | null>(null);
-  const rows = f.questions.filter((q) => filter === "all" || q.outcome === "unanswered");
-  const unanswered = f.questions.filter((q) => q.outcome === "unanswered").length;
+  const rows = f.questions.filter((q) => filter === "all" || isGap(q));
+  const unanswered = f.questions.filter(isGap).length;
   return (
     <Section title="Questions" aside={
       <Segmented label="Show" value={filter} onChange={setFilter} options={[
@@ -384,10 +429,11 @@ function Questions({ f }: { f: Faq }) {
       {rows.length === 0 ? <p className="muted">None yet.</p> : (
         <ul className="mailboxes">
           {rows.map((q: FaqQuestion) => {
-            const o = OUTCOMES[q.outcome] ?? { label: q.outcome, hue: "neutral" as const };
+            const o = outcomeChip(q);
             const isOpen = open === q.id;
+            const missed = q.outcome === "unanswered";
             return (
-              <li key={q.id} style={{ display: "block", padding: 0 }}>
+              <li key={q.id} className="flush">
                 <button className="faq-q" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : q.id)}>
                   <span className="grow">
                     <span className="faq-q-text">{q.text}</span>
@@ -395,13 +441,14 @@ function Questions({ f }: { f: Faq }) {
                   </span>
                   <Chip hue={o.hue} dot>{o.label}</Chip>
                 </button>
-                {isOpen && (q.reply || q.error || q.used?.length) && (
-                  <div style={{ padding: "0 14px 12px" }}>
+                {isOpen && (q.reply || q.error || q.used?.length || missed) && (
+                  <div className="inset">
                     {q.reply && <div className="letter"><div className="letter-body">{q.reply}</div></div>}
                     {q.error && <p className="faint">{q.error}</p>}
                     {q.used && q.used.length > 0 && (
-                      <div className="row" style={{ gap: 6, marginTop: 8 }}>{q.used.map((u, i) => <Chip key={i} hue="settings">{u}</Chip>)}</div>
+                      <div className="row gap-8 mt-8">{q.used.map((u, i) => <Chip key={i} hue="settings">{u}</Chip>)}</div>
                     )}
+                    {missed && <AnswerForm key={q.resolved?.ts ?? "new"} q={q} f={f} />}
                   </div>
                 )}
               </li>

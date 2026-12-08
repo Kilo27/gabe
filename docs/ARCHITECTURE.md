@@ -32,6 +32,15 @@ that keeps history in its native wire format. For Claude this matters: assistant
 unchanged, append-only. The agent loop only sees provider-neutral `StepResult` /
 `ToolCall` / `ToolResult`.
 
+**Several providers at once.** `make_provider` returns a `Router` over every provider in
+config (`provider:` plus the named ones under `providers:`). A model reference is
+`"<provider>:<model>"` (a bare id is on the main provider), and `with_model` / `for_tier`
+pick one on any provider, so Gabe's own model and each tier can come from wherever it's best
+value for that work. A conversation stays on one provider for its whole life (histories
+aren't portable between wire formats); switching happens per agent and per job. Each
+provider connects the first time a model on it is used, and usage records which provider
+served each step (`gabe usage --by provider,model`).
+
 **Claude settings** (`gabe/providers/anthropic_provider.py`): `claude-opus-5-5`, adaptive
 thinking (the model default), `output_config.effort` from config (default `high`),
 streaming with `max_tokens` 64k, top-level prompt caching, and server-side refusal
@@ -53,8 +62,9 @@ the model as tool errors with an instruction not to retry. Every attempt is audi
 Gabe. Every agent with active direct reports gets its own `delegate` tool whose enum
 lists only those reports, so work flows strictly down the org chart. Each hand-off
 builds a fresh `Agent` with the member's prompt (job, manager, its own roster), its
-skill subset, and `policy.restricted(freedom ceiling)`. The ceiling can only tighten a
-decision (`stricter()` of company rule and freedom level). Agents carry a `path`
+skill subset, and `member.policy(company)`: the freedom ceiling by risk plus the member's own
+per-action `rules`. Both can only tighten a decision (`stricter()` of company rule, freedom
+level and member rule). Agents carry a `path`
 (Gabe › Operations lead › Scheduler) that goes into every event and audit record.
 Validation refuses loops, unknown managers and chains deeper than `MAX_DEPTH` (4).
 Paused members drop out with their whole branch.
@@ -101,24 +111,77 @@ goes whole into a cached system prompt, a large one is searched first by a plugg
 (`search.py`, BM25 by default), and the model returns JSON (an answer from the entries, or
 `not_covered` / `not_a_question`); unreadable output is never posted. The Slack front end
 (`slack.py`) uses Socket Mode, so it needs no public URL; `SlackService` keeps it connected
-inside the app and follows settings and token changes. Posting is the `reply_on_slack` tool
+inside the app (or alone, under `gabe slack`) and follows settings and token changes. It has its
+own Slack app and tokens (`SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN`) and answers as itself. Posting is the `reply_on_slack` tool
 (external), decided by `Policy` like any other: "ask" goes through the app's approval queue.
 Questions and outcomes go to `data/faq/questions.jsonl`; answers to the audit log; tokens to
-the usage log as task `faq`.
+the usage log as task `faq`. Misses feed back into the FAQ (`learn.py`): a person's answer from
+the app goes to `Team answers.json` in the FAQ folder (JSON, so no line of it can be misread as a
+heading or a question) and/or is posted in the thread by the person; a team member's reply in a
+thread the bot gave up on is noted for review instead of being answered. Both are kept in
+`data/faq/followups.json` by question id, since the questions log is append-only.
+
+**Watching the user's Slack.** `gabe/slack_watch.py`, separate from the FAQ bot: it reads Slack
+*as the user* (a user token, `xoxp-`, scopes in `USER_SCOPES`, from Gabe's own Slack app below).
+`SlackWatchService.tick()` runs every 30 s in the app and scans every `every_minutes`: per
+conversation it reads history since its own cursor (DMs and group DMs, plus listed channels;
+busy conversations first, at most 40 reads a scan, quiet DMs take turns), logs person messages
+to `data/slack/messages.json` (7 days), and, with `note_tasks`, asks a tool-less small model
+which messages hold work for the user (asked of them, or promised by them). Each becomes a task
+(`source: slack`, `slack_ref`, permalink), once, decided by the company's rule for `create_task`
+("ask" queues it under Needs you). A module lock stops the brief and the watcher reading the same
+messages twice. The brief catches up first and gets the last 24 h as a `<slack>` block; the
+`slack` integration gives agents `slack_messages`, `read_slack_thread` and
+`send_slack_message` (external, `ask_first`; posted by the Gabe app's bot token, not the user's
+or the FAQ bot's, opening the bot's own DM with a person and joining public channels as needed).
+
+**Two Slack services.** The FAQ bot and Gabe in Slack (`gabe/slack_chat.py`) are separate Slack
+apps, each with its own tokens, Socket Mode connection, settings, start/stop and status. They
+can't share one app: Slack gives each event to only one of an app's connections. Both build on
+`gabe/slack_socket.py` (`SlackBot` for identity and lookups, `SocketService` for the
+connection). `SlackChatService` connects with `SLACK_ASSISTANT_BOT_TOKEN` /
+`SLACK_ASSISTANT_APP_TOKEN` when talking to Gabe is on or the user token is set: people the user
+lists DM or @mention it and it works for the user, and the user's message events (the same
+app's `user_events`) arrive there and poke the watcher. `create_app` starts each on its own
+thread; either runs with the other off.
+
+**Standing duties.** A recurring job can carry a `member`: its runs happen in a conversation
+with that team member (`build_gabe(member=...)`), under its own freedom level, instead of Gabe.
+Gabe sets one with `schedule_job(assign_to=...)`; the prompts tell it to give recurring work to
+the member whose job it is, to run whole workflows (hand on the next step a report reveals), and
+tell members to own the outcome and follow through.
 
 **Desktop app.** The team is edited and watched from the app's Agents screen
 (`gabe/web/server.py`, `/api/agents`); see the README's Desktop app section. Approvals block
 the run's thread until someone decides in the app (approve, edit then approve, or decline
-with a note); ones still waiting when the app quits expire and Gabe is told no.
+with a note). Ones still waiting when the app quits are kept: the chat is resumed on start and,
+when it asks for the same action again, picks up that approval or the decision made meanwhile;
+what the resumed run never asks for again is expired. Standing approvals (`policy.exceptions`,
+offered after three unchanged yeses to the same agent, action and people) turn an `ask` into a
+yes for those people only; `deny` still wins. In the packaged Mac app, a notification for a
+simple yes/no (meetings, invitations, tasks) has Approve and Open buttons; Approve asks for
+the Mac's password or Touch ID first, and emails and Slack answers only get Open. With Gabe's Slack
+app connected and the user token set, `gabe/slack_approvals.py` also DMs the user each new
+approval with Approve / Say no buttons (Socket Mode `interactive` payloads); only the token's
+owner can decide, and the message is closed when the approval is decided anywhere.
+
+**Follow-ups** (`gabe/followups.py`, `data/web/followups.json`). After the brief is written, the
+briefing writer lists its follow-ups (reply, task, prepare) as JSON; email sorting adds a reply
+follow-up for each email that needs an answer, and up to five replies get a draft written by
+the read-only briefing writer. They wait in Needs you until a person sends, saves, adds or
+dismisses them; a person's send goes through the email connection's own action and is audited.
 
 ## Roadmap
 
 Done: Gmail access (search, read, draft, send), daily briefing (`gabe brief`, `gabe schedule`).
 
 1. **Web UI**: planned in [UI_PLAN.md](UI_PLAN.md). Needs async approvals and persistent sessions first.
-2. **Slack integration**: done: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)). Next: talk
-   to Gabe in DMs and channels, approve actions with Slack buttons, post the daily brief to a
-   channel, on the same Socket Mode connection.
+2. **Slack integration**: done: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)) and watching
+   the user's own Slack ([SLACK.md](SLACK.md)), and talking to Gabe in DMs and channels
+   (`gabe/slack_chat.py`: each Slack conversation runs as an app conversation, answers posted
+   back, on Gabe's own Slack app and connection). Next: thread replies and mentions outside
+   watched channels (needs search or user events), approve actions with Slack buttons, post the
+   daily brief to a channel.
 3. More connectors. Done: MCP client (`gabe/integrations/mcp.py`), so any MCP server
    (Calendar, Drive, Slack, Notion, Linear...) plugs in as integrations under the same
    policy. Next: OAuth for remote MCP servers (bearer headers only today), then native
