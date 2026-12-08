@@ -189,8 +189,8 @@ def test_brief_is_given_the_days_calendar(cal_cfg):
     p = ScriptedProvider([done("# Brief\n## Today's meetings\n- 11:00 Leadership sync with sam@x.co\n- Offsite prep")])
     text, _ = run_briefing(load_config(cal_cfg), provider=p)
     request = next(t for k, t in p.log if k == "user")
-    assert "<calendar>" in request and "11:00–11:45 **Leadership sync** · with sam@x.co" in request
-    assert "All day **Offsite prep**" in request
+    assert "<meetings>" in request and "**11:00–11:45**  Leadership sync — with Sam" in request
+    assert "**All day**  Offsite prep" in request
     assert "## Today's calendar" not in text  # the writer covered every event
 
 
@@ -202,7 +202,9 @@ def test_brief_adds_meetings_the_writer_left_out(cal_cfg):
     d = _today(cal_cfg)
     run(tools(cal_cfg), "create_event", title="Hiring review", start=f"{d}T15:00", end=f"{d}T15:30")
     text, path = run_briefing(load_config(cal_cfg), provider=ScriptedProvider([done("# Brief\n- all quiet")]))
-    assert text.endswith("## Today's calendar\n\n- 15:00–15:30 **Hiring review**")
+    assert "**Today's meetings**" in text and "**15:00–15:30**  Hiring review" in text
+    assert text.rstrip().endswith("change what's in this brief any time, e.g. \"show unread emails too\" "
+                                  "or \"don't show LinkedIn emails\"._")
     assert "Hiring review" in path.read_text()
 
 
@@ -217,4 +219,5 @@ def test_brief_request_without_calendar_or_when_it_fails(cal_cfg, monkeypatch):
     assert "nothing on" in brief_request(datetime.now().date(), [], None)
     monkeypatch.setattr(cal, "day_events", lambda cfg, day: (_ for _ in ()).throw(RuntimeError("not signed in")))
     events, err = calendar_for_brief(load_config(cal_cfg), datetime.now().date())
-    assert events is None and "couldn't be checked (not signed in)" in brief_request(datetime.now().date(), events, err)
+    assert events is None and err == "not signed in"
+    assert "couldn't be checked" not in brief_request(datetime.now().date(), events, err)

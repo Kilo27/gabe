@@ -54,6 +54,9 @@ integrations:
   - core
   - memory
   - tasks
+  - checklist
+  - preferences
+  - brief
   - name: email
     settings:
       backend: gmail       # gmail | outbox (outbox writes to data/email/outbox, sends nothing)

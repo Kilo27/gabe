@@ -304,7 +304,10 @@ def build_gabe(
         allowed = tiers_up_to(own_tier)
 
         def delegate(specialist: str, task: str, model: str | None = None) -> str:
-            member = team.get(specialist)
+            # Accept the member's id or its display name ("Scheduler"), in any case.
+            wanted = (specialist or "").strip().lower()
+            member = team.get(wanted) or next(
+                (m for m in team.members if m.name.strip().lower() == wanted), None)
             if member is None or member.reports_to != manager_id or not team.is_working(member.id):
                 ids = ", ".join(m.id for m in team.reports(manager_id)) or "nobody yet"
                 return f"'{specialist}' isn't one of your active direct reports ({ids})."

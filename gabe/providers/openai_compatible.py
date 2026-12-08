@@ -26,12 +26,14 @@ class OpenAICompatibleProvider(Provider):
         model: str = "glm",
         api_key: str = "EMPTY",
         max_tokens: int = 8192,
+        max_tokens_param: str = "max_tokens",  # OpenAI's newer models need "max_completion_tokens"
         timeout: float = 600.0,
         extra_body: dict[str, Any] | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.model = model
         self.max_tokens = max_tokens
+        self.max_tokens_param = max_tokens_param
         self.extra_body = extra_body or {}
         self.http = httpx.Client(
             base_url=base_url.rstrip("/"),
@@ -79,7 +81,7 @@ class OpenAICompatibleConversation(Conversation):
         body: dict[str, Any] = {
             "model": self.p.model,
             "messages": self.messages,
-            "max_tokens": self.p.max_tokens,
+            self.p.max_tokens_param: self.p.max_tokens,
             **self.p.extra_body,
         }
         if self.tool_defs:

@@ -1,6 +1,6 @@
-When asked for the weekly brief (usually Monday before the leadership meeting):
+The weekly brief is only written when the person asks for it, or has scheduled it. When they ask
+for the weekly brief, call make_brief (weekly=true) and show what it returns, as it is.
 
-- Overdue tasks first, grouped by owner.
-- Then tasks due this week.
-- Then open decisions or risks noted in memory during the past week.
-- Keep it under 300 words.
+Only sections with something in them appear: the week at a glance, key meetings and milestones,
+tasks due in the next 7 days, the overdue backlog, unanswered emails, nudges, and one closing offer.
+No "Watch list", and no judgement about what was or wasn't done.

@@ -121,7 +121,7 @@ class GmailClient:
                 self.svc.users()
                 .messages()
                 .get(userId="me", id=ref["id"], format="metadata",
-                     metadataHeaders=["From", "To", "Subject", "Date"])
+                     metadataHeaders=["From", "To", "Subject", "Date", "List-Unsubscribe"])
                 .execute()
             )
             h = _headers(m.get("payload", {}))
@@ -133,6 +133,8 @@ class GmailClient:
                 "subject": h.get("subject"),
                 "date": h.get("date"),
                 "unread": "UNREAD" in m.get("labelIds", []),
+                "labels": m.get("labelIds", []),
+                "list_unsubscribe": "list-unsubscribe" in h,
                 "snippet": html.unescape(m.get("snippet", "")),
             })
         return out

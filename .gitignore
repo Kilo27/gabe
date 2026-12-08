@@ -19,3 +19,4 @@ web/*.tsbuildinfo
 config/CLAUDE.md
 config/CLAUDE.local.md
 gabe/_build.py
+config/*.local.yaml
