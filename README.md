@@ -392,9 +392,7 @@ The first edit on the Agents screen moves them into `team.yaml`.
 
 ## Planned
 
-- Web UI: [docs/UI_PLAN.md](docs/UI_PLAN.md)
-- Slack integration (talking to Gabe, approvals in Slack): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap).
-  The customer FAQ bot is done: [docs/FAQ_BOT.md](docs/FAQ_BOT.md).
+Postgres storage, sign-in and roles, and more: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap).
 
 Every tool call is appended to `data/audit.jsonl`.
 

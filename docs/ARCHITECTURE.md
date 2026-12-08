@@ -173,19 +173,23 @@ dismisses them; a person's send goes through the email connection's own action a
 
 ## Roadmap
 
-Done: Gmail access (search, read, draft, send), daily briefing (`gabe brief`, `gabe schedule`).
+Done:
+- Gmail access (search, read, draft, send) and the daily brief.
+- Web UI ([UI_PLAN.md](UI_PLAN.md)), with async approvals and resumable chats.
+- Slack: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)), watching the user's own Slack
+  ([SLACK.md](SLACK.md)), talking to Gabe in DMs and channels (`gabe/slack_chat.py`), and
+  approving from a Slack DM (`gabe/slack_approvals.py`).
+- MCP client (`gabe/integrations/mcp.py`), including OAuth sign-in for remote servers.
+- Install: Mac and Windows downloads, stable and beta channels, first-run welcome
+  ([RELEASING.md](RELEASING.md)).
 
-1. **Web UI**: planned in [UI_PLAN.md](UI_PLAN.md). Needs async approvals and persistent sessions first.
-2. **Slack integration**: done: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)) and watching
-   the user's own Slack ([SLACK.md](SLACK.md)), and talking to Gabe in DMs and channels
-   (`gabe/slack_chat.py`: each Slack conversation runs as an app conversation, answers posted
-   back, on Gabe's own Slack app and connection). Next: thread replies and mentions outside
-   watched channels (needs search or user events), approve actions with Slack buttons, post the
-   daily brief to a channel.
-3. More connectors. Done: MCP client (`gabe/integrations/mcp.py`), so any MCP server
-   (Calendar, Drive, Slack, Notion, Linear...) plugs in as integrations under the same
-   policy. Next: OAuth for remote MCP servers (bearer headers only today), then native
-   connectors where MCP falls short (HRIS, ticketing).
-4. Durable storage (Postgres) behind the memory, tasks and audit integrations.
-5. Local inference: serve GLM 5.3 with vLLM/SGLang, run the test suite and an eval set
+Next:
+1. Durable storage (Postgres) behind the memory, tasks and audit integrations.
+2. Sign-in and roles (Google Workspace SSO; admin, member, viewer), with per-user identity
+   passed into tools and the audit log.
+3. Keep Gabe's working memory of a chat across restarts.
+4. Slack: thread replies and mentions outside watched channels (needs search or user
+   events), post the daily brief to a channel.
+5. Native connectors where MCP falls short (HRIS, ticketing).
+6. Local inference: serve GLM 5.3 with vLLM/SGLang, run the test suite and an eval set
    against both providers, then cut over.
