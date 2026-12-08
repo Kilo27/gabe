@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from gabe.config import Config
+from gabe.integrations.brief import take_last_briefs
 from gabe.integrations._store import JsonStore
 from gabe.slack_socket import SlackBot, SocketService, ok
 
@@ -344,7 +345,14 @@ class ChatBridge:
             self._noted.add(mark)
             self._post(meta["channel"], meta.get("thread_ts"), WAITING_APPROVAL if kind == "approval" else WAITING_QUESTION)
         elif kind == "reply":
-            self._post(meta["channel"], meta.get("thread_ts"), to_mrkdwn(data.get("text", "")) or "Done.")
+            # A brief written for this reply is posted in full, one message each; this hook runs on
+            # the same thread that wrote it, so the briefs are still there to collect.
+            briefs = take_last_briefs()
+            if briefs:
+                for brief in briefs:
+                    self._post(meta["channel"], meta.get("thread_ts"), to_mrkdwn(brief))
+            else:
+                self._post(meta["channel"], meta.get("thread_ts"), to_mrkdwn(data.get("text", "")) or "Done.")
             with self._lock:
                 todo = self._queued.pop(sid, [])
             if todo:

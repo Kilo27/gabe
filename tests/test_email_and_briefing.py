@@ -162,8 +162,8 @@ def test_email_briefing_sends_to_me_with_html(gmail_cfg):
     c = Client()
     assert email_briefing(cfg, "# Brief\n- **one**", client=c) == ["boss@test.co", "ops@test.co"]
     to, subject, body, html_body = c.sent[0]
-    assert subject.startswith("Daily brief: ") and body.startswith("# Brief")
-    assert "<strong>one</strong>" in html_body and "<li>" in html_body
+    assert subject.startswith("Your day: ") and body.startswith("# Brief")
+    assert "<strong>one</strong>" in html_body and "<li" in html_body
     assert "send_email" in (cfg.data_dir / "audit.jsonl").read_text()
 
 

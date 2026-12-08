@@ -123,12 +123,14 @@ def _brief(cfg, args) -> int:
     if BriefingSettings.from_config(cfg).paused:
         print("The briefing writer is paused. Resume it in the web app, or remove `paused` from briefing: in config.", file=sys.stderr)
         return 1
-    text, path = run_briefing(cfg, on_event=print_event)
+    text, path = run_briefing(cfg, on_event=print_event, weekly=getattr(args, "weekly", False))
     _show_brief(text, path)
     if not args.no_email:
-        sent_to = email_briefing(cfg, text)
+        sent_to = email_briefing(cfg, text, weekly=getattr(args, "weekly", False))
         if sent_to:
-            print(f"{DIM}Emailed to {', '.join(sent_to)}{RESET}", file=sys.stderr)
+            outbox = any(i.name == "email" and i.settings.get("backend") == "outbox" for i in cfg.integrations)
+            verb = "Saved to the outbox for (not delivered)" if outbox else "Emailed to"
+            print(f"{DIM}{verb} {', '.join(sent_to)}{RESET}", file=sys.stderr)
     return 0
 
 
@@ -325,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--unattended", action="store_true", help="Refuse every action that needs approval")
     brief = sub.add_parser("brief", help="Produce today's daily briefing now (and email it if configured)")
     brief.add_argument("--no-email", action="store_true", help="Don't email it, even if briefing.email_to is set")
+    brief.add_argument("--weekly", action="store_true", help="Write the weekly brief (last 7 days) instead of today's")
     sub.add_parser("schedule", help="Run forever, producing the daily briefing at the configured time")
     usage = sub.add_parser("usage", help="Token usage and estimated cost from data/usage.jsonl")
     usage.add_argument("--since", help="Only calls on or after this date (YYYY-MM-DD, UTC)")

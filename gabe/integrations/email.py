@@ -14,7 +14,9 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
+from gabe.mail_filter import apply_filter, describe, load_rules, save_rules, update_rules
 from gabe.tools.registry import Risk, ToolRegistry, schema
 
 UNTRUSTED_NOTE = (
@@ -100,6 +102,37 @@ def gmail_client_from_config(cfg, account: str | None = None):
     return _client(IntegrationContext("email", spec.settings, cfg.data_dir, cfg), account)
 
 
+class OutboxClient:
+    """Stands in for GmailClient in outbox mode: saves each email as JSON, sends nothing."""
+
+    def __init__(self, outbox: Path, sender: str) -> None:
+        self.outbox = outbox
+        self.sender = sender
+
+    def address(self) -> str:
+        return self.sender
+
+    def send(self, to: list[str], subject: str, text: str, html_body: str | None = None) -> str:
+        msg_id = uuid.uuid4().hex[:10]
+        self.outbox.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": msg_id, "from": self.sender, "to": to, "cc": [], "subject": subject,
+            "body": text, "html_body": html_body, "reply_to_id": None,
+            "queued": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        (self.outbox / f"{msg_id}.json").write_text(json.dumps(record, indent=2))
+        return msg_id
+
+
+def email_client_for_briefing(cfg):
+    """Gmail client for the briefing, or an outbox client when the email backend is outbox."""
+    spec = next((i for i in cfg.integrations if i.name == "email"), None)
+    if spec and spec.settings.get("backend") == "outbox":
+        sender = spec.settings.get("from_address", "gabe@example.com")
+        return OutboxClient(cfg.data_dir / "email" / "outbox", sender)
+    return gmail_client_from_config(cfg)
+
+
 def _setup_gmail(registry: ToolRegistry, ctx) -> None:
     accounts = gmail_accounts(ctx.settings)
     clients = {a: _client(ctx, a) for a in accounts} if accounts else {"": _client(ctx)}
@@ -125,8 +158,10 @@ def _setup_gmail(registry: ToolRegistry, ctx) -> None:
 
     @registry.add(
         "search_email",
-        "Search the mailbox with Gmail search syntax, e.g. 'is:unread newer_than:1d', "
-        "'from:alex subject:budget', 'is:important -category:promotions'. Returns headers "
+        "Search the mailbox with Gmail search syntax. By default cover read and unread mail together: "
+        "'today's emails', 'my emails', 'all my emails' use 'newer_than:1d' with no is:unread. Only use "
+        "'is:unread' when the person asks specifically for unread (or read) mail. Examples: "
+        "'newer_than:1d', 'from:alex subject:budget', 'is:important -category:promotions'. Returns headers "
         "and a snippet per message." + where + " " + UNTRUSTED_NOTE,
         sch(
             {
@@ -146,6 +181,11 @@ def _setup_gmail(registry: ToolRegistry, ctx) -> None:
             results = pick(account).search(query, n)
             if multi:
                 results = [{**m, "account": account} for m in results]
+        # The person's filter (marketing, blocked senders...) is applied here, so nothing
+        # hidden reaches the chat, the approvals or the daily brief.
+        results, hidden = apply_filter(results, load_rules(ctx.data_dir))
+        if hidden:
+            results.append({"note": f"{hidden} message(s) hidden by the person's email filter."})
         return results or "No messages match."
 
     @registry.add(
@@ -215,6 +255,34 @@ def _setup_gmail(registry: ToolRegistry, ctx) -> None:
     def mark_email_read(id: str, account: str | None = None) -> str:
         pick(account).mark_read(id)
         return f"Marked {id} as read."
+
+    @registry.add(
+        "email_filter",
+        "Change which mail Gabe hides from email searches and the daily brief, when the person "
+        "says they don't want certain mail (e.g. LinkedIn, newsletters, a sender or domain). "
+        "Actions: show; marketing_on / marketing_off (hide Promotions, Social and bulk mail); "
+        "block_domain (value e.g. linkedin.com); block_sender (an address); block_subject (a word); "
+        "allow_sender (an address to always show); remove (a domain, address or word to take off the lists).",
+        schema(
+            {
+                "action": {"type": "string", "enum": [
+                    "show", "marketing_on", "marketing_off", "block_domain",
+                    "block_sender", "block_subject", "allow_sender", "remove",
+                ]},
+                "value": {"type": "string", "description": "Needed for every action except show, marketing_on and marketing_off."},
+            },
+            ["action"],
+        ),
+        Risk.WRITE,
+        "email",
+    )
+    def email_filter(action: str, value: str | None = None) -> str:
+        rules = load_rules(ctx.data_dir)
+        rules, message = update_rules(rules, action, value)
+        if action != "show":
+            save_rules(ctx.data_dir, rules)
+            return f"{message}\n\n{describe(rules)}"
+        return describe(rules)
 
 
 def _setup_outbox(registry: ToolRegistry, ctx) -> None:

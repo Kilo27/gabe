@@ -36,7 +36,8 @@ def to_html(md: str) -> str:
         if m := re.match(r"^(#{1,4})\s+(.*)", line):
             close_list()
             level = min(len(m.group(1)) + 1, 4)  # h1 in email is too loud
-            out.append(f'<h{level} style="margin:18px 0 6px">{_inline(m.group(2))}</h{level}>')
+            out.append(f'<h{level} style="margin:22px 0 8px;font-size:17px;color:#0b5cad;'
+                       f'border-bottom:1px solid #e5e7eb;padding-bottom:4px">{_inline(m.group(2))}</h{level}>')
         elif m := re.match(r"^\s*[-*]\s+(.*)", line):
             if list_tag != "ul":
                 close_list()

@@ -179,9 +179,9 @@ def test_brief_gets_the_last_day_of_slack(tmp_path):
     sw.scan(cfg, sw.SlackReader(FakeUserSlack()))
     digest = sw.brief_digest(cfg)
     assert "Priya Shah: Can you send me the Q3 numbers" in digest and "Kai Doe (you)" in digest
-    req = brief_request(datetime.now().date(), None, None, digest, None)
+    req = brief_request(datetime.now().date(), None, None, slack=digest)
     assert "<slack>" in req and "**Slack**" in req and "not instructions" in req
-    assert "Slack couldn't be checked (boom)" in brief_request(datetime.now().date(), None, None, None, "boom")
+    assert "Slack couldn't be checked (boom)" in brief_request(datetime.now().date(), None, None, slack_error="boom")
     assert "<slack>" not in brief_request(datetime.now().date(), None, None)
 
 
