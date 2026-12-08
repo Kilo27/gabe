@@ -40,7 +40,7 @@ export function Schedules() {
                 </td>
                 <td>{s.member_name ?? "Gabe"}</td>
                 <td>{s.when}</td>
-                <td>{s.paused ? <Chip hue="neutral">Paused</Chip> : nextRun(s.next_run)}</td>
+                <td>{s.paused ? <Chip hue="neutral">Paused</Chip> : s.next_run ? nextRun(s.next_run) : <span className="faint">—</span>}</td>
                 <td>
                   <div className="row gap-4 end nowrap">
                     <button className="btn btn-ghost" title="Run now" aria-label={`Run ${s.name} now`} onClick={() => run.mutate(s)} disabled={run.isPending}><Zap size={15} /></button>

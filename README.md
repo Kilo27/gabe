@@ -125,6 +125,21 @@ The desktop app:
   listed on the Tasks screen, where you can run, pause or delete them. A job can belong to a
   bot as a standing duty ("have Inbox triage sort my email every hour"): that bot runs it on
   its own, under its own freedom level.
+- Run a job after meetings: ask Gabe ("after every meeting, pull the notes from Granola, add
+  the action items as tasks and draft a recap"). It runs about 10 minutes after each meeting on
+  your calendar ends, for meetings with other people that you didn't decline, and is told which
+  meeting it was. It can be limited to meetings whose title contains some text ("after the
+  leadership meeting…"). It needs the calendar connected and runs while the app is open (a
+  meeting that ended in the last 3 hours while it was closed still counts).
+- **Waiting on** (on Today) lists what other people owe you. Gabe adds emails you sent that ask
+  for something and haven't had a reply (checked hourly and before the brief, from the last two
+  weeks), things people promised you in Slack, and anything you or a bot note ("Sam will send
+  the numbers by Friday"). An email item closes by itself when they reply. After 3 days, or the
+  day after the promised date, a **Chase** card appears in Needs you; for an email it has a nudge
+  already drafted on the same thread, which you send, save or dismiss. `briefing.chase_after_days`
+  changes the 3. The daily and weekly briefs have a "Waiting on" section when there's something in it.
+- **Snooze** a task, a Needs you item or a Waiting on item until a day. It's out of the task
+  list, Needs you, the overdue counts and the brief until then (Tasks → Snoozed shows them).
 - Your Slack: Settings → Connections → Slack. Gabe reads your DMs, group DMs and the channels you pick,
   turns what people ask of you (and what you promise) into tasks with a link back, and adds a
   Slack section to the daily brief. Bots can read Slack and, with your OK, reply as you. The
@@ -237,7 +252,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
 - `core`: current time in the company timezone
 - `memory`: remember / recall / forget durable notes
-- `tasks`: create, list and update tasks with owners and due dates
+- `tasks`: create, list, update and snooze tasks with owners and due dates, and track what other
+  people owe you (`track_waiting`, `list_waiting`, `resolve_waiting`, `snooze_waiting`)
 - `email`: Gmail / Google Workspace, one or more mailboxes (`settings.accounts`; add them in the web app) (`search_email`, `read_email`, `open_email_link`, `draft_email`,
   `send_email`, `mark_email_read`), or an `outbox` backend that saves outgoing mail to disk without delivering it. See [docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md).
 - `calendar`: Google Calendar, or a `local` practice calendar where nobody is invited

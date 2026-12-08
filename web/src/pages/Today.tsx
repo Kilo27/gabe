@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowRight, CalendarClock, CalendarDays, CheckCircle2, Clock, FileText, Loader2, Mail, MessageCircleQuestion, OctagonAlert, RefreshCw, Send, ShieldCheck, Sparkles, Users, Video,
+  AlertTriangle, ArrowRight, BellRing, Check, Hourglass, Plus, CalendarClock, CalendarDays, CheckCircle2, Clock, FileText, Loader2, Mail, MessageCircleQuestion, OctagonAlert, RefreshCw, Send, ShieldCheck, Sparkles, Users, Video,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, native, type Approval, type FollowUp, type CalendarEvent, type CalendarStatus, type Email, type EmailStatus, type Job, type Session, type Triage } from "../api";
+import { api, native, type Approval, type FollowUp, type CalendarEvent, type CalendarStatus, type Email, type EmailStatus, type Job, type Session, type Triage, type Waiting } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { FOLLOW_UP, FollowUpCard } from "../components/FollowUpCard";
+import { SnoozePick, untilLabel } from "../components/Snooze";
 import { useOverview } from "../components/Shell";
-import { Chip, Empty, Markdown, Notice, PageHeader, Segmented, Skeleton, SkeletonList, useToast } from "../components/ui";
+import { Chip, Empty, Field, Markdown, Notice, PageHeader, Segmented, Skeleton, SkeletonList, useToast } from "../components/ui";
 import { clock, greeting, longDate, plural, when } from "../lib/format";
 import { MailReader, shortDate } from "../components/MailReader";
 import { senderName } from "../lib/format";
@@ -111,7 +112,7 @@ function NeedsYou() {
                     <span className="needs-icon"><k.icon size={18} /></span>
                     <span className="grow">
                       {f.title}
-                      <span className="needs-sub">{f.source === "brief" ? "From the brief" : "From your email"}{f.draft ? " · Draft ready" : ""}</span>
+                      <span className="needs-sub">{f.source === "brief" ? "From the brief" : f.source === "waiting" ? "Waiting on" : "From your email"}{f.draft ? " · Draft ready" : ""}</span>
                     </span>
                     <span className="needs-cta">{k.cta} <ArrowRight size={15} /></span>
                   </button>
@@ -393,6 +394,90 @@ function Meetings() {
   );
 }
 
+/** What other people owe the person: from sent email, Slack, or noted by hand or by Gabe. */
+function WaitingOn() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data: ov } = useOverview();
+  const { data, isLoading } = useQuery({ queryKey: ["waiting"], queryFn: () => api.get<Waiting[]>("/api/waiting"), refetchInterval: 60000 });
+  const job = useQuery({
+    queryKey: ["job", "waiting"],
+    queryFn: () => api.get<Job>("/api/jobs/waiting"),
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 2000 : false),
+  });
+  const checking = job.data?.status === "running";
+  useEffect(() => {
+    if (job.data?.status === "done") { qc.invalidateQueries({ queryKey: ["waiting"] }); qc.invalidateQueries({ queryKey: ["followups"] }); }
+  }, [job.data?.status, qc]);
+  const [adding, setAdding] = useState(false);
+  const [who, setWho] = useState("");
+  const [what, setWhat] = useState("");
+  const [due, setDue] = useState("");
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["waiting"] }); qc.invalidateQueries({ queryKey: ["followups"] }); };
+  const fail = (e: Error) => toast(e.message, "danger");
+  const check = useMutation({ mutationFn: () => api.post<Job>("/api/waiting/check"), onSuccess: (j) => qc.setQueryData(["job", "waiting"], j), onError: fail });
+  const act = useMutation({
+    mutationFn: ({ w, action, until }: { w: Waiting; action: string; until?: string }) => api.post(`/api/waiting/${w.id}`, { action, until }),
+    onSuccess: (_r, { action, until }) => {
+      refresh();
+      toast(action === "chase" ? "Chase added to Needs you" : action === "snooze" ? `Snoozed until ${untilLabel(until)}` : "Done", "tasks");
+    },
+    onError: fail,
+  });
+  const add = useMutation({
+    mutationFn: () => api.post("/api/waiting", { who: who.trim(), what: what.trim(), due: due || null }),
+    onSuccess: () => { refresh(); setWho(""); setWhat(""); setDue(""); setAdding(false); toast("Added", "tasks"); },
+    onError: fail,
+  });
+  const items = data ?? [];
+  return (
+    <section className="panel" data-area="tasks" aria-labelledby="waiting-title">
+      <div className="panel-head">
+        <span className="swatch" />
+        <h2 id="waiting-title">Waiting on</h2>
+        {items.filter((w) => !w.snoozed).length > 0 && <span className="head-count">{items.filter((w) => !w.snoozed).length}</span>}
+        <span className="spacer" />
+        <button className="btn btn-ghost btn-sm btn-icon" title="Check email now" aria-label="Check email now" onClick={() => check.mutate()} disabled={checking || check.isPending}>
+          {checking ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+        </button>
+        <button className="btn btn-ghost btn-sm btn-icon" title="Add" aria-label="Add something you're waiting on" aria-expanded={adding} onClick={() => setAdding((x) => !x)}><Plus size={16} /></button>
+      </div>
+      {adding && (
+        <form className="waiting-add" onSubmit={(e) => { e.preventDefault(); if (who.trim() && what.trim()) add.mutate(); }}>
+          <Field label="Who"><input className="input" value={who} onChange={(e) => setWho(e.target.value)} autoFocus required /></Field>
+          <Field label="What"><input className="input" value={what} onChange={(e) => setWhat(e.target.value)} required /></Field>
+          <Field label="Due"><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
+          <button className="btn btn-primary" disabled={add.isPending || !who.trim() || !what.trim()}>Add</button>
+        </form>
+      )}
+      {isLoading ? <SkeletonList rows={2} /> : items.length === 0 ? (
+        <p className="muted pad-y-16">Nobody owes you anything.</p>
+      ) : (
+        <ul className="waiting-list">
+          {items.map((w) => (
+            <li key={w.id} className={w.snoozed ? "snoozed" : undefined}>
+              <span className="needs-icon" aria-hidden>{w.source === "email" ? <Mail size={16} /> : <Hourglass size={16} />}</span>
+              <span className="grow waiting-what">
+                <span><strong>{w.who}</strong> · {w.what}</span>
+                <span className="faint">
+                  {w.snoozed ? `Snoozed until ${untilLabel(w.snoozed_until)}` : w.age}
+                  {w.due && !w.snoozed && ` · due ${untilLabel(w.due)}`}
+                  {w.link && <> · <a className="link-btn" href={w.link} target="_blank" rel="noreferrer">Open</a></>}
+                </span>
+              </span>
+              <span className="row gap-4 nowrap">
+                <button className="btn btn-ghost btn-sm" onClick={() => act.mutate({ w, action: "chase" })} disabled={act.isPending}><BellRing size={14} /> Chase</button>
+                {ov && <SnoozePick today={ov.today} onPick={(d) => act.mutate({ w, action: "snooze", until: d })} disabled={act.isPending} label={`Snooze`} />}
+                <button className="btn btn-ghost btn-sm btn-icon" title="Got it" aria-label={`${w.who} delivered: mark done`} onClick={() => act.mutate({ w, action: "resolve" })} disabled={act.isPending}><Check size={15} /></button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export default function Today() {
   return (
     <>
@@ -404,6 +489,7 @@ export default function Today() {
         </div>
         <div className="stack">
           <Meetings />
+          <WaitingOn />
           <EmailPanel />
         </div>
       </div>

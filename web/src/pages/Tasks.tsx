@@ -6,6 +6,7 @@ import { api, type AgentsData, type Task, type TaskStatus } from "../api";
 import { Chip, Empty, Field, PageHeader, Sheet, SkeletonList, useToast } from "../components/ui";
 import { dayLabel, when } from "../lib/format";
 import { STATUS } from "../lib/tools";
+import { untilLabel } from "../components/Snooze";
 
 type Due = "all" | "overdue" | "today" | "week" | "none";
 const ACTIVE: TaskStatus[] = ["open", "in_progress", "blocked"];
@@ -164,6 +165,11 @@ function TaskSheet({ task, owners, projects, onClose }: { task: Partial<Task> | 
           <Field label="Project">
             <input className="input" list="projects" value={f.project ?? ""} onChange={(e) => set("project", e.target.value)} />
           </Field>
+          {!isNew && !done && (
+            <Field label="Snooze until">
+              <input className="input" type="date" value={(f.snoozed_until ?? "").slice(0, 10)} onChange={(e) => set("snoozed_until", e.target.value)} />
+            </Field>
+          )}
         </div>
         <Field label="Notes">
           <textarea className="textarea" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
@@ -205,8 +211,9 @@ export default function Tasks() {
   const { setStatus, toggleDone } = useTaskStatus();
 
   const filtered = all.filter((t) => {
-    if (statusFilter === "active" && !ACTIVE.includes(t.status)) return false;
-    if (statusFilter !== "active" && statusFilter !== "all" && t.status !== statusFilter) return false;
+    if (statusFilter === "active" && (!ACTIVE.includes(t.status) || t.snoozed)) return false;
+    if (statusFilter === "snoozed" && !(t.snoozed && ACTIVE.includes(t.status))) return false;
+    if (!["active", "all", "snoozed"].includes(statusFilter) && t.status !== statusFilter) return false;
     if (owner && t.owner !== owner) return false;
     if (due === "overdue" && !(t.due && t.due < today)) return false;
     if (due === "today" && t.due !== today) return false;
@@ -240,6 +247,7 @@ export default function Tasks() {
         <select className="select toolbar-select" value={statusFilter} onChange={(e) => setParam("status", e.target.value, "active")} aria-label="Status">
           <option value="active">Not finished</option>
           <option value="all">All</option>
+          <option value="snoozed">Snoozed</option>
           {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
       </div>
@@ -268,6 +276,7 @@ export default function Tasks() {
                         <div>
                           <button className="link-btn" onClick={(e) => { e.stopPropagation(); setEditing(t); }}>{t.title}</button>
                           {t.project && <div className="faint">{t.project}</div>}
+                          {t.snoozed && ACTIVE.includes(t.status) && <div className="faint">Snoozed until {untilLabel(t.snoozed_until)}</div>}
                         </div>
                       </div>
                     </td>
