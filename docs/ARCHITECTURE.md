@@ -176,6 +176,8 @@ dismisses them; a person's send goes through the email connection's own action a
 Done:
 - Gmail access (search, read, draft, send) and the daily brief.
 - Web UI ([UI_PLAN.md](UI_PLAN.md)), with async approvals and resumable chats.
+- Chats carry on across restarts: the first message to a rebuilt agent carries a written
+  record of the conversation so far (`chat_recap` in `gabe/web/state.py`).
 - Slack: the customer FAQ bot ([FAQ_BOT.md](FAQ_BOT.md)), watching the user's own Slack
   ([SLACK.md](SLACK.md)), talking to Gabe in DMs and channels (`gabe/slack_chat.py`), and
   approving from a Slack DM (`gabe/slack_approvals.py`).
@@ -187,9 +189,8 @@ Next:
 1. Durable storage (Postgres) behind the memory, tasks and audit integrations.
 2. Sign-in and roles (Google Workspace SSO; admin, member, viewer), with per-user identity
    passed into tools and the audit log.
-3. Keep Gabe's working memory of a chat across restarts.
-4. Slack: thread replies and mentions outside watched channels (needs search or user
+3. Slack: thread replies and mentions outside watched channels (needs search or user
    events), post the daily brief to a channel.
-5. Native connectors where MCP falls short (HRIS, ticketing).
-6. Local inference: serve GLM 5.3 with vLLM/SGLang, run the test suite and an eval set
+4. Native connectors where MCP falls short (HRIS, ticketing).
+5. Local inference: serve GLM 5.3 with vLLM/SGLang, run the test suite and an eval set
    against both providers, then cut over.

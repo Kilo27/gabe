@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, CheckSquare, ChevronDown, Info, Loader2, MessageCircle, Plus, Send, ShieldAlert, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckSquare, ChevronDown, Loader2, MessageCircle, Plus, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, type Approval, type Message, type Session, type SessionSummary, type Task } from "../api";
@@ -128,9 +128,6 @@ function Thread({ id }: { id: string }) {
           <Trash2 size={15} /> Delete
         </button>
       </div>
-      {s.memory_reset && (
-        <Notice hue="ask" icon={Info} title="Gabe restarted and has forgotten this conversation. Repeat any details it needs." />
-      )}
       <div className="messages" aria-live="polite">
         {s.messages.map((m) =>
           m.role === "user" ? (

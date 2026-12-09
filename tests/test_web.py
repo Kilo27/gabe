@@ -579,3 +579,55 @@ def test_open_at_sign_in_needs_the_installed_app(config_file):
     c = TestClient(create_app(config_file, run_schedules=False, run_slack=False, run_updates=False))
     assert c.get("/api/settings/login-item").json() == {"supported": False, "enabled": False}
     assert c.put("/api/settings/login-item", json={"enabled": True}).status_code == 400
+
+
+def _past_session(config_file, **extra):
+    import json as _json
+
+    from gabe.config import load_config
+
+    d = load_config(config_file).data_dir / "web" / "sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    s = {"id": "s2", "title": "Offsite", "created": "x", "updated": "x", "status": "idle", "agent": None,
+         "messages": [
+             {"id": "u1", "role": "user", "text": "Find a venue in Galway for 12 people", "ts": "x",
+              "status": "done", "activity": []},
+             {"id": "r1", "role": "assistant", "text": "The g Hotel has a room for 14.", "ts": "x", "status": "done",
+              "activity": [{"kind": "tool", "agent": "Gabe", "tool": "search_email",
+                            "input": {"query": "Galway venue"}, "outcome": "ok"}]}],
+         **extra}
+    (d / "s2.json").write_text(_json.dumps(s))
+
+
+def test_a_chat_carries_on_after_a_restart(config_file, monkeypatch):
+    _past_session(config_file)
+    c, provider = _client(config_file, monkeypatch, [StepResult("Booked.", [], "done"),
+                                                     StepResult("Done.", [], "done")])
+    assert "memory_reset" not in c.get("/api/sessions/s2").json()
+    c.post("/api/sessions/s2/messages", json={"text": "Book it"})
+    _wait(lambda: c.get("/api/sessions/s2").json()["messages"][-1]["status"] == "done")
+    sent = [x for k, x in provider.log if k == "user"]
+    assert "User: Find a venue in Galway for 12 people" in sent[0]
+    assert "Gabe: The g Hotel has a room for 14." in sent[0]
+    assert 'search_email {"query": "Galway venue"} (ok)' in sent[0]
+    assert sent[0].endswith("The user's new message:\n\nBook it")
+    c.post("/api/sessions/s2/messages", json={"text": "Thanks"})
+    _wait(lambda: c.get("/api/sessions/s2").json()["messages"][-1]["status"] == "done")
+    assert [x for k, x in provider.log if k == "user"][1] == "Thanks"  # recap only once
+
+
+def test_a_chat_told_to_start_afresh_gets_no_recap(config_file, monkeypatch):
+    _past_session(config_file)
+    c, provider = _client(config_file, monkeypatch, [StepResult("Hello.", [], "done")])
+    c.post("/api/sessions/s2/forget")
+    c.post("/api/sessions/s2/messages", json={"text": "Hi"})
+    _wait(lambda: c.get("/api/sessions/s2").json()["messages"][-1]["status"] == "done")
+    assert [x for k, x in provider.log if k == "user"] == ["Hi"]
+
+
+def test_chat_recap_keeps_the_latest_turns_when_long():
+    msgs = [{"id": f"m{i}", "role": "user" if i % 2 == 0 else "assistant", "text": f"turn {i} " + "x" * 3000,
+             "activity": []} for i in range(40)]
+    out = web_state.chat_recap({"messages": msgs}, "none", "Gabe")
+    assert "turn 39" in out and "turn 0 " not in out and "(Earlier messages left out.)" in out
+    assert web_state.chat_recap({"messages": msgs, "memory_after": "m39"}, "none", "Gabe") == ""

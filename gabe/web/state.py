@@ -244,6 +244,7 @@ class _Live:
     last_thought: str = ""
     asking_agent: str = ""
     running: bool = False
+    fresh: bool = True  # no message sent yet: its first one carries a recap of the chat so far
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -289,10 +290,7 @@ class Sessions:
         p = self.root / f"{sid}.json"
         if not p.exists():
             return None
-        s = self._store(sid).load()
-        live = self._live.get(sid)
-        s["memory_reset"] = bool(s.get("messages")) and live is None
-        return s
+        return self._store(sid).load()
 
     def create(self, title: str = "New conversation", agent: str | None = None) -> dict[str, Any]:
         s = {"id": new_id(), "title": title, "created": now(), "updated": now(),
@@ -442,6 +440,9 @@ class Sessions:
         live.message_id = reply_id
         live.last_thought = ""
         root = live.agent.name
+        if live.fresh:
+            live.fresh = False
+            prompt = chat_recap(self._store(sid).load(), reply_id, root) + prompt
         self.app.track("start", {"agent": root}, sid)
 
         def run():
@@ -575,6 +576,12 @@ class Sessions:
             if live and live.running:
                 raise RuntimeError("Gabe is still working in this conversation.")
             self._live.pop(sid, None)
+
+            def mark(s):
+                msgs = s.get("messages", [])
+                if msgs:
+                    s["memory_after"] = msgs[-1]["id"]  # the recap starts after this message
+            self._store(sid).update(mark)
 
 
 # ---------------------------------------------------------------------------
@@ -907,6 +914,55 @@ def resume_note(activity: list[dict[str, Any]]) -> str:
         "\n\n(The Gabe app closed while this was being worked on, so you're picking it back up. "
         "These steps were already done before it closed. Don't repeat them; check the current "
         f"state where it matters, then finish the job.\n{done})"
+    )
+
+
+RECAP_CHARS = 40_000  # most recent turns first; older ones are left out past this
+RECAP_MESSAGE_CHARS = 4_000
+
+
+def chat_recap(session: dict[str, Any], reply_id: str, agent: str) -> str:
+    """The conversation before reply `reply_id` (and the message it answers), written out for
+    an agent that is starting afresh, e.g. after the app restarted. Empty when there is none.
+    Messages up to `memory_after` (set when the chat was told to start afresh) are left out."""
+    msgs = session.get("messages", [])
+    end = next((i for i, m in enumerate(msgs) if m["id"] == reply_id), len(msgs))
+    if end and msgs[end - 1]["role"] == "user":
+        end -= 1
+    start = 0
+    after = session.get("memory_after")
+    if after:
+        idx = next((i for i, m in enumerate(msgs) if m["id"] == after), None)
+        start = len(msgs) if idx is None else idx + 1
+    turns: list[str] = []
+    used = 0
+    for m in reversed(msgs[start:end]):
+        text = (m.get("text") or "").strip()
+        if len(text) > RECAP_MESSAGE_CHARS:
+            text = text[:RECAP_MESSAGE_CHARS] + " […]"
+        if m["role"] == "user":
+            block = f"User: {text}"
+        else:
+            steps = [f"  - {a.get('agent') or agent}: {a.get('tool')} "
+                     f"{json.dumps(a.get('input'), default=str)[:200]} ({a.get('outcome', '')})"
+                     for a in m.get("activity", []) if a.get("kind") == "tool"]
+            label = {"error": " (this reply failed)", "interrupted": " (cut off)"}.get(m.get("status"), "")
+            block = f"{agent}{label}: {text or '(no reply)'}"
+            if steps:
+                block = f"{agent} took these steps:\n" + "\n".join(steps[-15:]) + "\n" + block
+        if used + len(block) > RECAP_CHARS and turns:
+            turns.append("(Earlier messages left out.)")
+            break
+        turns.append(block)
+        used += len(block)
+    if not turns:
+        return ""
+    return (
+        "(You're picking up this conversation afresh, e.g. after the Gabe app restarted, so here "
+        "is a written record of it so far. Tool results aren't included: look things up again "
+        "if you need the details.)\n\n"
+        + "\n\n".join(reversed(turns))
+        + "\n\n---\n\nThe user's new message:\n\n"
     )
 
 
