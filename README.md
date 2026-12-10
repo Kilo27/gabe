@@ -115,6 +115,8 @@ The desktop app:
 - Work cut off by a restart or crash is picked up again on start. Gabe gets the original
   request and the steps already done, so it doesn't repeat them. A job that keeps taking the
   app down is stopped after two retries. Approvals and questions left unanswered are asked again.
+- A conversation carries on after a restart: Gabe gets a record of what was said and which
+  steps were taken (not the tool results themselves, which it looks up again if needed).
 - Attach a task when you give a bot a job (the paperclip on an agent card or in a
   conversation), or use "Give to a bot" on a task. The bot gets the task's details and is
   asked to keep it updated, and the task shows which bot has it.
